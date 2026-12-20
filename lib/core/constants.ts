@@ -46,7 +46,16 @@ export interface Timing {
   limitStepMs: number;
 }
 
+const FLAVORS: readonly BuildFlavor[] = ['production', 'development', 'e2e'];
+
+/** Maps `import.meta.env.MODE` to a flavour. Anything unknown is treated as (strict) production. */
+export function parseFlavor(mode: string | undefined): BuildFlavor {
+  return FLAVORS.find((f) => f === mode) ?? 'production';
+}
+
+/** Timing for a flavour. Throws on an unknown flavour (use `parseFlavor` first). */
 export function timingFor(flavor: BuildFlavor): Timing {
+  if (!FLAVORS.includes(flavor)) throw new Error(`Unknown build flavour: ${String(flavor)}`);
   return {
     heartbeatMs: HEARTBEAT_MS[flavor],
     maxGapMs: MAX_GAP_MS[flavor],

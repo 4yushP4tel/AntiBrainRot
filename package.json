@@ -15,7 +15,7 @@
     "dev:real": "bash scripts/dev-real-chrome.sh",
     "build": "wxt build",
     "build:e2e": "wxt build --mode e2e",
-    "zip": "wxt zip",
+    "zip": "npm run check:prod && wxt zip",
     "typecheck": "wxt prepare && tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",

@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { UsageState } from '@/types/state';
 import type { BuildFlavor, Settings } from '@/types/settings';
 import {
   applyHeartbeat,
+  advanceClock,
   applyTabGone,
-  clampNow,
+  atLimit,
   cooldownEndsAt,
   isCooldownActive,
   maybeResetSession,
@@ -234,25 +235,149 @@ describe('session cap and cooldown', () => {
   });
 });
 
-describe('clock going backwards', () => {
-  it('adds no (negative) time and keeps lastSeenNow', () => {
-    const s = replay([[1, 0], [1, 15], [1, 30]]);
-    const back = beat(s, 1, -3600 * S);
-    expect(back.dailyUsedMs).toBe(30 * S);
-    expect(back.lastSeenNow).toBe(T0 + 30 * S);
-    expect(back.lastAccrualAt).toBe(T0 + 30 * S);
-    expect(clampNow(s, T0)).toBe(T0 + 30 * S);
-    // Real time continues afterwards.
-    expect(beat(back, 1, 45 * S).dailyUsedMs).toBe(45 * S);
+describe('clock changes', () => {
+  const DAY = 24 * 60 * M;
+  const hb = (s: UsageState, now: number, tabId = 1, settings: Settings = DEF) =>
+    deepFreeze(applyHeartbeat(s, { tabId, visible: true, now }, settings, 'production'));
+
+  it('clock set back: adds no negative time, then keeps counting at the real rate', () => {
+    let s = replay([[1, 0], [1, 15], [1, 30]]);
+    const back = T0 + 30 * S - 365 * DAY;
+    s = hb(s, back);
+    expect(s.dailyUsedMs).toBe(30 * S);
+    expect(s.lastSeenNow).toBe(back);
+    expect(s.lastAccrualAt).toBe(back);
+    expect(s.visibleTabs).toEqual({ '1': back });
+    // The clock STAYS back: ten more minutes of beats are counted normally.
+    for (let i = 1; i <= 40; i++) s = hb(s, back + i * 15 * S);
+    expect(s.dailyUsedMs).toBe(30 * S + 10 * M);
+    expect(s.session.usedMs).toBe(30 * S + 10 * M);
+    expect(s.dayKey).toBe('2027-01-10');
   });
 
-  it('does not reset the day when the clock jumps back across midnight', () => {
+  it('clock set back across midnight does not reset the day; the reset comes after the same real time', () => {
     const afterMidnight = new Date(2027, 0, 11, 0, 0, 10).getTime();
     const s = deepFreeze({ ...fresh(afterMidnight), dailyUsedMs: 5 * M });
     const back = normalizeState(s, afterMidnight - 30 * S, DEF);
     expect(back.dayKey).toBe('2027-01-11');
     expect(back.dailyUsedMs).toBe(5 * M);
-    expect(back.lastSeenNow).toBe(afterMidnight);
+    expect(back.lastSeenNow).toBe(afterMidnight - 30 * S);
+    expect(back.dayResetsAt).toBe(s.dayResetsAt - 30 * S);
+    // Exhausted budget + clock set back by a day: still blocked until the same real moment.
+    const blocked = deepFreeze({ ...fresh(T0), dailyUsedMs: 60 * M });
+    const st = computeStatus(blocked, DEF, 'production', T0 - DAY);
+    expect(st.block?.reasons).toEqual(['daily']);
+    expect(st.block?.until).toBe(blocked.dayResetsAt - DAY);
+  });
+
+  it('a cooldown keeps its real remaining length when the clock is set back', () => {
+    const cfg = settingsWith({ sessionLimitMs: M, cooldownMs: 10 * M });
+    const s = watch(fresh(), cfg, T0, 60 * S);
+    expect(s.session.cooldownStartedAt).toBe(T0 + 60 * S);
+    const seen = deepFreeze(normalizeState(s, T0 + 3 * M, cfg)); // 2 min into the cooldown
+    const back = T0 + 3 * M - DAY;
+    const st = computeStatus(seen, cfg, 'production', back);
+    expect(st.block?.until).toBe(back + 8 * M);
+  });
+
+  it('a forward glitch followed by a correction does not freeze counting', () => {
+    let s = replay([[1, 0], [1, 15]]);
+    s = hb(s, T0 + 3600 * S + 30 * S); // clock jumps 1 h ahead: gap > MAX_GAP, nothing counted
+    expect(s.dailyUsedMs).toBe(15 * S);
+    s = hb(s, T0 + 45 * S); // corrected
+    s = hb(s, T0 + 60 * S);
+    s = hb(s, T0 + 75 * S);
+    expect(s.dailyUsedMs).toBe(45 * S);
+  });
+
+  it('ignores a non-finite now (no time passes, state stays valid)', () => {
+    const s = replay([[1, 0], [1, 15]]);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const n = hb(s, bad);
+      expect(n.lastSeenNow).toBe(T0 + 15 * S);
+      expect(n.dayKey).toBe('2027-01-10');
+      expect(n.dailyUsedMs).toBe(15 * S);
+    }
+    expect(hb(hb(s, Number.NaN), T0 + 30 * S).dailyUsedMs).toBe(30 * S);
+  });
+
+  it('advanceClock recovers from a non-finite lastSeenNow and throws when no valid time exists', () => {
+    const broken = deepFreeze({ ...fresh(), lastSeenNow: Number.NaN });
+    expect(advanceClock(broken, T0 + S).lastSeenNow).toBe(T0 + S);
+    expect(() => advanceClock(broken, Number.NaN)).toThrow(/no valid time/);
+  });
+});
+
+describe('time-zone changes (H1)', () => {
+  afterEach(() => {
+    process.env.TZ = 'America/New_York';
+  });
+  const noCap = settingsWith({ sessionLimitMs: 24 * 60 * M });
+
+  it('alternating zones while watching never resets the daily budget early', () => {
+    process.env.TZ = 'Asia/Tokyo';
+    const start = Date.UTC(2027, 0, 10, 15, 30); // Tokyo 00:30 Jan 11, Los Angeles 07:30 Jan 10
+    let s = fresh(start);
+    expect(s.dayResetsAt).toBe(Date.UTC(2027, 0, 11, 15)); // Tokyo midnight
+    for (let t = start; t <= start + 6 * 60 * M; t += 15 * S) {
+      process.env.TZ = Math.floor((t - start) / (60 * M)) % 2 === 0 ? 'America/Los_Angeles' : 'Asia/Tokyo';
+      s = deepFreeze(applyHeartbeat(s, { tabId: 1, visible: true, now: t }, noCap, 'production'));
+    }
+    expect(s.dailyUsedMs).toBe(60 * M);
+    expect(computeStatus(s, noCap, 'production', start + 6 * 60 * M).block?.reasons).toEqual(['daily']);
+  });
+
+  it('westward (Tokyo → Los Angeles): blocked until the absolute boundary, next boundary in the new zone', () => {
+    process.env.TZ = 'Asia/Tokyo';
+    const t0 = Date.UTC(2027, 0, 10, 15, 30);
+    const s = deepFreeze({ ...fresh(t0), dailyUsedMs: 60 * M });
+    process.env.TZ = 'America/Los_Angeles';
+    const reset = Date.UTC(2027, 0, 11, 15);
+    expect(computeStatus(s, noCap, 'production', t0 + 30 * M).block?.until).toBe(reset);
+    expect(computeStatus(s, noCap, 'production', reset - 1).phase).toBe('blocked');
+    const after = evaluate(s, noCap, 'production', reset);
+    expect(after.status.phase).toBe('ok');
+    expect(after.state.dayKey).toBe('2027-01-11'); // 07:00 in Los Angeles
+    expect(after.state.dayResetsAt).toBe(Date.UTC(2027, 0, 12, 8)); // Los Angeles midnight
+  });
+
+  it('eastward (New York → Tokyo): no reset at the Tokyo date change', () => {
+    const t0 = Date.UTC(2027, 0, 11, 3); // New York 22:00 Jan 10
+    const s = deepFreeze({ ...fresh(t0), dailyUsedMs: 60 * M });
+    expect(s.dayResetsAt).toBe(Date.UTC(2027, 0, 11, 5));
+    process.env.TZ = 'Asia/Tokyo'; // already 12:00 Jan 11 there
+    expect(computeStatus(s, noCap, 'production', t0 + M).block?.until).toBe(Date.UTC(2027, 0, 11, 5));
+    process.env.TZ = 'America/New_York';
+    expect(computeStatus(s, noCap, 'production', t0 + 2 * M).phase).toBe('blocked');
+    expect(computeStatus(s, noCap, 'production', Date.UTC(2027, 0, 11, 5)).phase).toBe('ok');
+  });
+});
+
+describe('corrupted counters fail closed (L2)', () => {
+  it('NaN daily usage blocks and is never added to', () => {
+    const s = deepFreeze({ ...fresh(), dailyUsedMs: Number.NaN });
+    expect(computeStatus(s, DEF, 'production', T0).block?.reasons).toEqual(['daily']);
+    expect(computeStatus(s, DEF, 'production', T0).remaining.dailyMs).toBe(0);
+    const n = replay([[1, 0], [1, 15]], DEF, s);
+    expect(n.dailyUsedMs).toBeNaN();
+    expect(atLimit(Number.NaN, 1)).toBe(true);
+    // The next daily reset heals it.
+    expect(evaluate(n, DEF, 'production', s.dayResetsAt).state.dailyUsedMs).toBe(0);
+  });
+
+  it('NaN session usage starts a cooldown, which then resets the session', () => {
+    const s = deepFreeze({ ...fresh(), session: { usedMs: Number.NaN, startedAt: null, lastActiveAt: null, cooldownStartedAt: null } });
+    const st = computeStatus(s, DEF, 'production', T0);
+    expect(st.block).toMatchObject({ reasons: ['cooldown'], until: T0 + 60 * M });
+    expect(evaluate(normalizeState(s, T0, DEF), DEF, 'production', T0 + 60 * M).state.session.usedMs).toBe(0);
+  });
+
+  it('drops non-finite tab beats and a NaN dayResetsAt rolls over to a valid day', () => {
+    const s = deepFreeze({ ...fresh(), visibleTabs: { '9': Number.NaN }, dayResetsAt: Number.NaN, dailyUsedMs: 10 * M });
+    const n = beat(s, 1, 0);
+    expect(n.visibleTabs).toEqual({ '1': T0 });
+    expect(n.dayResetsAt).toBe(new Date(2027, 0, 11).getTime());
+    expect(n.dailyUsedMs).toBe(0);
   });
 });
 

@@ -10,7 +10,7 @@ import type { BuildFlavor, Settings } from './settings';
  */
 export interface SessionState {
   usedMs: number;
-  /** When the first counted time of this session happened. */
+  /** When the first counted time of this session happened (all times are wall-clock epoch ms). */
   startedAt: number | null;
   /** Last time usage was counted in this session. */
   lastActiveAt: number | null;
@@ -19,23 +19,32 @@ export interface SessionState {
 }
 
 export interface WarningLedger {
-  /** `${dayKey}|${session.startedAt}`; the ledger resets when this changes. */
-  windowKey: string;
-  /** Thresholds already fired in this window. */
+  /**
+   * Thresholds already fired. A threshold is re-armed (removed) as soon as the effective time left is
+   * above it again (raised limit, new day, new session), so it can fire again only after that.
+   */
   firedMs: number[];
 }
 
 export interface UsageState {
   schemaVersion: 1;
-  /** Local calendar day the daily counter belongs to, `YYYY-MM-DD`. */
+  /** Local calendar day the daily counter belongs to, `YYYY-MM-DD` (a label; rollover uses `dayResetsAt`). */
   dayKey: string;
+  /**
+   * Absolute time of the next daily reset (local midnight when the day started). Rollover happens only when
+   * `now >= dayResetsAt`, so time-zone changes can only move the NEXT boundary, never reset the budget early.
+   */
+  dayResetsAt: number;
   dailyUsedMs: number;
   session: SessionState;
   /** Tab id (as string) → time of its last visible heartbeat. */
   visibleTabs: Record<string, number>;
   /** Time up to which usage has been accounted (null before the first beat). */
   lastAccrualAt: number | null;
-  /** Largest `now` ever seen; the clock is clamped to this so it never runs backwards. */
+  /**
+   * Wall-clock `now` of the last update. If the clock is set back, every stored timestamp (including
+   * `dayResetsAt`) is shifted back by the same amount, so elapsed time keeps being measured at the real rate.
+   */
   lastSeenNow: number;
   warnings: WarningLedger;
 }
@@ -86,6 +95,6 @@ export interface EvaluateResult {
   state: UsageState;
   status: StatusSnapshot;
   warnings: WarningEvent[];
-  /** When the background should wake up next (alarm), or null. */
-  nextWakeAt: number | null;
+  /** When the background should wake up next (alarm): the earlier of the cooldown end and the daily reset. */
+  nextWakeAt: number;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, defaultSettings, initialUsageState, sanitizeSettings } from '@/lib/core/settings';
+import { DEFAULT_SETTINGS, defaultSettings, sanitizeSettings } from '@/lib/core/settings';
 import type { SanitizeResult } from '@/lib/core/settings';
-import { deepFreeze, M, S, T0 } from './helpers/core';
+import { deepFreeze, M, S } from './helpers/core';
 
 function ok(r: SanitizeResult) {
   if (!r.ok) throw new Error(`expected ok, got ${r.errors.join('; ')}`);
@@ -172,20 +172,5 @@ describe('sanitizeSettings', () => {
     expect(
       errs(sanitizeSettings({ limits: { dailyLimitMs: -1, sessionLimitMs: Number.NaN }, hide: { related: 0 } }, 'production')),
     ).toHaveLength(3);
-  });
-});
-
-describe('initialUsageState', () => {
-  it('starts idle with nothing counted', () => {
-    expect(initialUsageState(T0)).toEqual({
-      schemaVersion: 1,
-      dayKey: '2027-01-10',
-      dailyUsedMs: 0,
-      session: { usedMs: 0, startedAt: null, lastActiveAt: null, cooldownStartedAt: null },
-      visibleTabs: {},
-      lastAccrualAt: null,
-      lastSeenNow: T0,
-      warnings: { windowKey: '', firedMs: [] },
-    });
   });
 });

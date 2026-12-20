@@ -8,30 +8,35 @@ import type {
   RemainingInfo,
   StatusSnapshot,
   UsageState,
-  WarningEvent,
 } from '@/types/state';
-import { cooldownEndsAt, hasRecentVisibleTab, isCooldownActive, normalizeState } from './accounting';
+import {
+  atLimit,
+  cooldownEndsAt,
+  hasRecentVisibleTab,
+  isCooldownActive,
+  normalizeState,
+  remainingOf,
+} from './accounting';
 import { timingFor } from './constants';
 import { cloneSettings } from './settings';
-import { nextLocalMidnight } from './time';
-import { dueWarnings, warningWindowKey } from './warnings';
+import { dueWarnings } from './warnings';
 
 /** Status of an already-normalized state at its effective time `state.lastSeenNow`. */
 function statusOf(state: UsageState, settings: Settings, flavor: BuildFlavor): StatusSnapshot {
   const t = state.lastSeenNow;
   const { dailyLimitMs, sessionLimitMs } = settings.limits;
-  const dailyBlocked = state.dailyUsedMs >= dailyLimitMs;
+  const dailyBlocked = atLimit(state.dailyUsedMs, dailyLimitMs);
   const cooldown = isCooldownActive(state.session, settings, t);
 
-  const dailyMs = Math.max(0, dailyLimitMs - state.dailyUsedMs);
-  const sessionMs = cooldown ? 0 : Math.max(0, sessionLimitMs - state.session.usedMs);
+  const dailyMs = remainingOf(state.dailyUsedMs, dailyLimitMs);
+  const sessionMs = cooldown ? 0 : remainingOf(state.session.usedMs, sessionLimitMs);
   const limitingKind: LimitingKind = dailyMs <= sessionMs ? 'daily' : 'session';
   const remaining: RemainingInfo = { dailyMs, sessionMs, effectiveMs: Math.min(dailyMs, sessionMs), limitingKind };
 
   let block: BlockInfo | null = null;
   if (dailyBlocked || cooldown) {
     const reasons: BlockReason[] = [];
-    const dailyResetsAt = nextLocalMidnight(t);
+    const dailyResetsAt = state.dayResetsAt;
     const cooldownEnd = cooldown ? cooldownEndsAt(state.session, settings) : null;
     const ends: number[] = [];
     if (dailyBlocked) {
@@ -73,8 +78,10 @@ export function msUntilLimit(status: StatusSnapshot): number | null {
 }
 
 /**
- * Brings the state up to `now` (rollover, session reset), computes the status, due warnings
- * (only while a session is running and not blocked) and when to wake up next.
+ * Brings the state up to `now` (clock, rollover, session reset), computes the status and the due
+ * warnings (fired only while a tab is being watched and not blocked; re-armed whenever the time left
+ * rises above a threshold again) and when to wake up next: the earlier of the daily reset and the
+ * cooldown end. Warnings are driven by heartbeats (and the content script's limit timer), not alarms.
  */
 export function evaluate(
   state: UsageState,
@@ -85,53 +92,28 @@ export function evaluate(
   const next = normalizeState(state, now, settings);
   const t = next.lastSeenNow;
   const status = statusOf(next, settings, flavor);
-  const thresholds = settings.warnings.thresholdsMs;
 
-  const windowKey = warningWindowKey(next.dayKey, next.session.startedAt);
-  let warnings: WarningEvent[] = [];
-  if (status.phase === 'ok' && next.session.startedAt !== null) {
-    const due = dueWarnings(next.warnings, status.remaining, thresholds, windowKey);
-    next.warnings = due.ledger;
-    warnings = due.events;
-  } else if (next.warnings.windowKey !== windowKey) {
-    next.warnings = { windowKey, firedMs: [] };
-  }
+  const watching = status.phase === 'ok' && hasRecentVisibleTab(next, t, timingFor(flavor).maxGapMs);
+  const due = dueWarnings(next.warnings, status.remaining, settings.warnings.thresholdsMs, watching);
+  next.warnings = due.ledger;
 
-  const wakes = [nextLocalMidnight(t)];
   const cooldownEnd = status.block?.cooldownEndsAt ?? null;
-  if (cooldownEnd !== null) wakes.push(cooldownEnd);
-  // Next warning, assuming continuous use: only meaningful while a tab is being watched.
-  if (status.phase === 'ok' && hasRecentVisibleTab(next, t, timingFor(flavor).maxGapMs)) {
-    const effective = status.remaining.effectiveMs;
-    for (const th of thresholds) {
-      const at = t + effective - th;
-      if (at > t && !next.warnings.firedMs.includes(th)) wakes.push(at);
-    }
-  }
+  const nextWakeAt = cooldownEnd === null ? next.dayResetsAt : Math.min(next.dayResetsAt, cooldownEnd);
 
-  return { state: next, status, warnings, nextWakeAt: Math.min(...wakes) };
+  return { state: next, status, warnings: due.events, nextWakeAt };
 }
-
-const sameLimits = (a: Settings, b: Settings): boolean =>
-  a.limits.dailyLimitMs === b.limits.dailyLimitMs &&
-  a.limits.sessionLimitMs === b.limits.sessionLimitMs &&
-  a.limits.cooldownMs === b.limits.cooldownMs &&
-  a.warnings.thresholdsMs.length === b.warnings.thresholdsMs.length &&
-  a.warnings.thresholdsMs.every((v, i) => v === b.warnings.thresholdsMs[i]);
 
 /**
  * Adjusts the state so new settings apply immediately (even while blocked): a raised daily/session
  * limit lifts that block, a limit lowered below usage blocks at once (cooldown starts now), a shorter
- * cooldown ends earlier (cooldown end is always derived from the current settings). Changed limits or
- * thresholds reset the warning ledger so warnings are re-evaluated against the new limits.
+ * cooldown ends earlier (cooldown end is always derived from the current settings). Warnings need no
+ * reset: a threshold re-arms by itself when the new limits put the time left above it again.
  */
 export function applySettingsChange(
   state: UsageState,
-  oldSettings: Settings,
+  _oldSettings: Settings,
   newSettings: Settings,
   now: number,
 ): UsageState {
-  const next = normalizeState(state, now, newSettings);
-  if (!sameLimits(oldSettings, newSettings)) next.warnings = { windowKey: next.warnings.windowKey, firedMs: [] };
-  return next;
+  return normalizeState(state, now, newSettings);
 }

@@ -6,9 +6,8 @@ import type {
   Settings,
   WarningSettings,
 } from '@/types/settings';
-import type { UsageState } from '@/types/state';
 import { MAX_LIMIT_MS, MAX_WARNING_THRESHOLDS, MINUTE_MS, timingFor } from './constants';
-import { formatDuration, dayKey } from './time';
+import { formatDuration } from './time';
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = deepFreeze({
   schemaVersion: 1,
@@ -110,20 +109,6 @@ export function sanitizeSettings(input: unknown, flavor: BuildFlavor): SanitizeR
   }
 
   return errors.length ? { ok: false, errors } : { ok: true, settings: out };
-}
-
-/** Usage state for a brand-new install (or after a reset). */
-export function initialUsageState(now: number): UsageState {
-  return {
-    schemaVersion: 1,
-    dayKey: dayKey(now),
-    dailyUsedMs: 0,
-    session: { usedMs: 0, startedAt: null, lastActiveAt: null, cooldownStartedAt: null },
-    visibleTabs: {},
-    lastAccrualAt: null,
-    lastSeenNow: now,
-    warnings: { windowKey: '', firedMs: [] },
-  };
 }
 
 function deepFreeze<T>(value: T): T {

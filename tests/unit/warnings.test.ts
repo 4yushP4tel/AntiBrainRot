@@ -1,32 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import type { LimitingKind, RemainingInfo, WarningLedger } from '@/types/state';
-import { dueWarnings, warningWindowKey } from '@/lib/core/warnings';
+import { dueWarnings } from '@/lib/core/warnings';
 import { deepFreeze, M, S } from './helpers/core';
 
 const TH = deepFreeze([5 * M, M]);
-const W = '2027-01-10|1000';
 
 const rem = (effectiveMs: number, limitingKind: LimitingKind = 'daily'): RemainingInfo =>
   deepFreeze({ dailyMs: effectiveMs, sessionMs: effectiveMs + M, effectiveMs, limitingKind });
-const ledger = (windowKey = W, firedMs: number[] = []): WarningLedger => deepFreeze({ windowKey, firedMs });
-
-describe('warningWindowKey', () => {
-  it('combines day and session start', () => {
-    expect(warningWindowKey('2027-01-10', 1000)).toBe('2027-01-10|1000');
-    expect(warningWindowKey('2027-01-10', null)).toBe('2027-01-10|null');
-  });
-});
+const ledger = (firedMs: number[] = []): WarningLedger => deepFreeze({ firedMs });
 
 describe('dueWarnings', () => {
   it('fires nothing above every threshold', () => {
-    expect(dueWarnings(ledger(), rem(6 * M), TH, W)).toEqual({ ledger: ledger(), events: [] });
+    expect(dueWarnings(ledger(), rem(6 * M), TH)).toEqual({ ledger: ledger(), events: [] });
   });
 
-  it('fires each threshold once per window', () => {
+  it('fires each threshold once while the time left keeps falling', () => {
     let l = ledger();
     const fired: number[] = [];
     for (const r of [5 * M, 4 * M + 30 * S, 2 * M, M, 30 * S, S]) {
-      const out = dueWarnings(l, rem(r), TH, W);
+      const out = dueWarnings(l, rem(r), TH);
       l = deepFreeze(out.ledger);
       fired.push(...out.events.map((e) => e.thresholdMs));
     }
@@ -35,31 +27,43 @@ describe('dueWarnings', () => {
   });
 
   it('a jump past several thresholds fires only the smallest, marking all as fired', () => {
-    const out = dueWarnings(ledger(), rem(30 * S, 'session'), TH, W);
+    const out = dueWarnings(ledger(), rem(30 * S, 'session'), TH);
     expect(out.events).toEqual([{ thresholdMs: M, limitingKind: 'session', remainingMs: 30 * S }]);
-    expect(out.ledger.firedMs.sort()).toEqual([5 * M, M].sort());
-    expect(dueWarnings(out.ledger, rem(10 * S), TH, W).events).toEqual([]);
+    expect([...out.ledger.firedMs].sort()).toEqual([5 * M, M].sort());
+    expect(dueWarnings(out.ledger, rem(10 * S), TH).events).toEqual([]);
   });
 
   it('reports the limiting kind and remaining time', () => {
-    expect(dueWarnings(ledger(), rem(4 * M, 'daily'), TH, W).events).toEqual([
+    expect(dueWarnings(ledger(), rem(4 * M, 'daily'), TH).events).toEqual([
       { thresholdMs: 5 * M, limitingKind: 'daily', remainingMs: 4 * M },
     ]);
   });
 
-  it('resets the ledger when the window changes', () => {
-    const old = ledger('2027-01-09|5', [5 * M, M]);
-    const out = dueWarnings(old, rem(4 * M), TH, W);
-    expect(out.ledger).toEqual({ windowKey: W, firedMs: [5 * M] });
-    expect(out.events).toHaveLength(1);
+  it('re-arms a threshold once the time left is above it again', () => {
+    const fired = ledger([5 * M, M]);
+    // 3 min left (e.g. a limit was raised a little): the 1-min warning re-arms, the 5-min one stays fired.
+    const out = dueWarnings(fired, rem(3 * M), TH);
+    expect(out).toEqual({ ledger: { firedMs: [5 * M] }, events: [] });
+    // Fully re-armed after a new day/session, then fires again when crossed.
+    expect(dueWarnings(fired, rem(30 * M), TH).ledger.firedMs).toEqual([]);
+    expect(dueWarnings(ledger([]), rem(5 * M), TH).events).toHaveLength(1);
   });
 
-  it('fires nothing at 0 remaining (that is a block)', () => {
-    const out = dueWarnings(ledger('old', [1]), rem(0), TH, W);
-    expect(out).toEqual({ ledger: { windowKey: W, firedMs: [] }, events: [] });
+  it('forgets thresholds that are no longer configured', () => {
+    expect(dueWarnings(ledger([2 * M]), rem(S), [M]).ledger.firedMs).toEqual([M]);
+  });
+
+  it('fires nothing at 0 left (that is a block) but keeps crossed thresholds fired', () => {
+    const out = dueWarnings(ledger([5 * M]), rem(0), TH);
+    expect(out).toEqual({ ledger: { firedMs: [5 * M] }, events: [] });
+  });
+
+  it('does not fire (but still re-arms) when firing is not allowed', () => {
+    const out = dueWarnings(ledger([M]), rem(4 * M), TH, false);
+    expect(out).toEqual({ ledger: { firedMs: [] }, events: [] });
   });
 
   it('handles no thresholds', () => {
-    expect(dueWarnings(ledger(), rem(S), [], W).events).toEqual([]);
+    expect(dueWarnings(ledger([M]), rem(S), []).events).toEqual([]);
   });
 });

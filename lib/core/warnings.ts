@@ -6,32 +6,26 @@ export interface DueWarnings {
   events: WarningEvent[];
 }
 
-/** `${dayKey}|${session.startedAt}`: a new day or a new session starts a new warning window. */
-export function warningWindowKey(dayKey: string, sessionStartedAt: number | null): string {
-  return `${dayKey}|${sessionStartedAt}`;
-}
-
 /**
- * Each threshold fires at most once per window. If one jump crosses several thresholds only the
- * smallest crossed one fires (all crossed ones are marked fired). Nothing fires at 0 (that is a block).
+ * Re-arms every fired threshold the effective time left is above again (raised limit, new day, new
+ * session) and drops thresholds no longer configured. Then, if `canFire`, fires the threshold(s) just
+ * crossed: each fires at most once until re-armed; if one step crosses several only the SMALLEST fires
+ * (all crossed ones are marked fired). Nothing fires at 0 left (that is a block).
  */
 export function dueWarnings(
   ledger: WarningLedger,
   remaining: RemainingInfo,
   thresholdsMs: readonly number[],
-  windowKey: string,
+  canFire = true,
 ): DueWarnings {
-  const fired = ledger.windowKey === windowKey ? [...ledger.firedMs] : [];
-  const next: WarningLedger = { windowKey, firedMs: fired };
-  if (remaining.effectiveMs <= 0) return { ledger: next, events: [] };
+  const left = remaining.effectiveMs;
+  const fired = ledger.firedMs.filter((th) => thresholdsMs.includes(th) && left <= th);
+  const crossed = thresholdsMs.filter((th) => left <= th && !fired.includes(th));
+  if (!canFire || left <= 0 || crossed.length === 0) return { ledger: { firedMs: fired }, events: [] };
 
-  const crossed = thresholdsMs.filter((th) => remaining.effectiveMs <= th && !fired.includes(th));
-  if (crossed.length === 0) return { ledger: next, events: [] };
-
-  next.firedMs = [...fired, ...crossed];
   const thresholdMs = Math.min(...crossed);
   return {
-    ledger: next,
-    events: [{ thresholdMs, limitingKind: remaining.limitingKind, remainingMs: remaining.effectiveMs }],
+    ledger: { firedMs: [...fired, ...crossed] },
+    events: [{ thresholdMs, limitingKind: remaining.limitingKind, remainingMs: left }],
   };
 }

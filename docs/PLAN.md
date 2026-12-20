@@ -122,14 +122,15 @@ When green: `git add -A && git commit -m "<single line>" && git push` — no bod
 - `git log` shows one-line commits authored by the user only, all pushed to the private repo.
 
 ## Risks
-YouTube DOM changes (fail-closed CSS + `@live` tests + SELECTORS.md); DNR may not catch navigations started from other sites (onUpdated fallback); late alarms (lazy re-evaluation); WXT runner may not load into Chrome 159 (fallback: Playwright Chromium / manual Load unpacked); testing in real Chrome affects the user's actual YouTube while the dev build is loaded; known escape hatches by design: settings page, disabling the extension, incognito (unless allowed), other browsers/profiles.
+YouTube DOM changes (fail-closed CSS + `@live` tests + SELECTORS.md); DNR may not catch navigations started from other sites (onUpdated fallback); late alarms (lazy re-evaluation); WXT runner may not load into Chrome 159 (fallback: Playwright Chromium / manual Load unpacked); testing in real Chrome affects the user's actual YouTube while the dev build is loaded; known escape hatches by design: settings page, disabling the extension, incognito (unless allowed), other browsers/profiles,
+setting the system clock forward (no trusted time source; clock set back and time-zone changes are handled — see Session semantics).
 
 ## Status
 | # | Step | Status |
 |---|---|---|
 | 0 | Repo + private GitHub remote | Done |
 | 1 | Bootstrap WXT, configs, hello-world entrypoints, `types/` stubs, probes | Done |
-| 2 | `types/*` + `lib/core/*` | Done (99 unit tests, 100% statement/branch coverage on `lib/core`) |
+| 2 | `types/*` + `lib/core/*` | Done (116 unit tests, 100% statement/branch coverage on `lib/core`; review fixes: TZ-safe rollover, clock-back rebase, NaN fail-closed, warning re-arm, exact-allow-list prod check) |
 | 3 | Selectors, `hide.css`, flags, Shorts redirect | Not started |
 | 4 | Background store/clock/router, heartbeat, alarms, dev hooks | Not started |
 | 5 | Warnings + blocking | Not started |
@@ -143,11 +144,22 @@ All rules live in pure functions (`now` is always a parameter); the background o
 - **What counts:** time is counted only while at least one YouTube tab sent a *visible* heartbeat within `MAX_GAP`
   (20 s prod, 5 s dev/e2e). Each heartbeat adds the time since the last accounted moment, capped at `MAX_GAP`, once —
   no matter how many tabs are beating, so several tabs never double-count. A hidden heartbeat stops that tab counting.
-- **Clock going backwards:** the clock is clamped to the largest time seen; going back adds nothing and never resets the day.
-- **Daily budget:** resets at local midnight (calendar-based, correct on 23 h/25 h DST days). Only the daily counter
-  resets at midnight; the session and any cooldown carry on.
+- **Clock set back:** detected when `now` is earlier than the last seen time. Every stored timestamp (last accrual,
+  tab beats, session start/last active/cooldown start and the `dayResetsAt` boundary) is shifted back by the same
+  amount, so the jump adds no (negative) time, does not reset the day, does not shorten or extend a cooldown, and
+  counting continues at the real rate while the clock stays back. A non-finite `now` is ignored.
+- **Clock set forward (known escape hatch):** without a trusted clock a forward jump cannot be told apart from real time
+  passing, so it can end a cooldown or reach the daily reset early. Counting itself is safe (a jump > `MAX_GAP` adds
+  nothing), and a later correction back is handled as above.
+- **Daily budget:** resets once `now >= dayResetsAt`, an absolute time fixed when the day started (the next local
+  midnight, calendar-based so 23 h/25 h DST days are correct). Changing the OS time zone therefore can never reset the
+  budget early; it only changes where the NEXT boundary falls (computed in the zone current at the rollover). Only the
+  daily counter resets; the session and any cooldown carry on. Time between two beats that spans the boundary counts
+  toward the new day.
+- **Corrupted state fails closed:** limit checks are written as `!(used < limit)`, so a NaN counter blocks. Stored state
+  goes through `sanitizeUsageState` (invalid fields fall back to fresh values).
 - **Session:** IDLE (nothing used) → ACTIVE (first counted time) → COOLDOWN when session usage reaches the session cap.
-  The cooldown lasts `cooldownMs` from the moment the cap was hit; when it ends the session is IDLE again (fresh cap).
+  The cooldown lasts `cooldownMs` from the moment the cap was actually crossed; when it ends the session is IDLE again (fresh cap).
   A break with no counted time at least as long as the cooldown also resets the session to IDLE; a shorter break does not.
 - **Blocked** when the daily budget is used up (reason `daily`, until next local midnight) and/or a cooldown is running
   (reason `cooldown`, until cooldown end). With both, both reasons are shown and the block lasts until the later end.
@@ -155,12 +167,13 @@ All rules live in pure functions (`now` is always a parameter); the background o
 - **Settings apply immediately, even while blocked:** the cooldown end is always derived from the *current* settings.
   Raising the daily limit lifts a daily block; raising the session cap above usage ends the cooldown (the session
   continues); lowering a limit below usage blocks at once (a cooldown starts now); shortening the cooldown moves its end
-  earlier (or ends it). Changing limits or warning thresholds resets the fired-warnings ledger.
-- **Warnings:** each threshold (default 5 min and 1 min left of the smaller of daily/session remaining) fires once per
-  window (`day|sessionStart`, so a new day or a new session re-arms them), only while a session is running and not blocked.
-  If one step crosses several thresholds only the smallest fires.
-- **Wake-ups:** the next alarm is the earliest of next local midnight, the cooldown end, and (while a tab is being watched)
-  the moment the next unfired warning would be reached.
+  earlier (or ends it).
+- **Warnings:** each threshold (default 5 min and 1 min left of the smaller of daily/session remaining) fires once and
+  is re-armed only when the time left rises above it again (new session, new day for a daily-limited budget, raised
+  limit). So a session-limited warning does not re-fire at midnight. Warnings fire only while a tab is being watched
+  (visible beat within `MAX_GAP`) and not blocked; if one step crosses several thresholds only the smallest fires.
+- **Wake-ups:** the next alarm is the earlier of `dayResetsAt` and the cooldown end. Warnings are driven by heartbeats
+  and the content script's limit timer, not by alarms (an alarm cannot add usage).
 - **Note:** with the defaults 60 / 60 / 60 min, a single session that starts the day hits the session cap and the daily
   budget at the same moment, so the block shows both reasons and lasts until midnight; the cooldown only matters when the
   session cap is smaller than the daily budget (e.g. session 30 / cooldown 60).
@@ -172,7 +185,7 @@ Toolchain installed: wxt 0.21.5, vite 8.4.4, typescript 6.0.3, web-ext 10.10.0, 
 
 | Probe | Result |
 |---|---|
-| WXT dev runner (`npm run dev`) vs Chrome 159 | **Works.** web-ext 10.10 launches branded Chrome with `--remote-debugging-pipe --enable-unsafe-extension-debugging` and loads the extension over CDP (not `--load-extension`). Our `--user-data-dir=./.profiles/wxt-chrome` overrides web-ext's temp profile; the profile's Secure Preferences shows the extension at `.output/chrome-mv3-dev`, location 4 (unpacked), no disable reasons. |
+| WXT dev runner (`npm run dev`) vs Chrome 159 | **Works.** web-ext 10.10 launches branded Chrome with `--remote-debugging-pipe --enable-unsafe-extension-debugging` and loads the extension over CDP (not `--load-extension`). Our `--user-data-dir=<repo>/.profiles/wxt-chrome` (absolute, from `PROFILES_DIR` in `scripts/paths.mjs`) overrides web-ext's temp profile; the profile's Secure Preferences shows the extension at `.output/chrome-mv3-dev`, location 4 (unpacked), no disable reasons. |
 | `dev:real` (`ABR_NO_BROWSER=1`) | Builds `.output/chrome-mv3-dev`, prints "Load ... as an unpacked extension manually", no browser launched. |
 | Dev-mode manifest | WXT dev adds `tabs` + `scripting` permissions and `http://localhost/*`, and registers content scripts dynamically (no `content_scripts` in the dev manifest). The `e2e` and `production` builds have neither. |
 | Custom mode outDir | `wxt build --mode e2e` → `.output/chrome-mv3-e2e` (no collision with prod `.output/chrome-mv3`); no `outDirTemplate` override needed. Manifest name is `AntiBrainRot (DEV)` for every non-production mode. |

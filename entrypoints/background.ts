@@ -1,8 +1,8 @@
 import { defineBackground } from '#imports';
 import { browser } from 'wxt/browser';
-import type { BuildFlavor } from '@/types/settings';
+import { parseFlavor } from '@/lib/core/constants';
 
-const flavor = import.meta.env.MODE as BuildFlavor;
+const flavor = parseFlavor(import.meta.env.MODE);
 
 export default defineBackground({
   type: 'module',

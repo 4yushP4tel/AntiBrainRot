@@ -2,7 +2,8 @@ import type { LimitSettings, Settings } from '@/types/settings';
 import type { UsageState } from '@/types/state';
 import { applyHeartbeat } from '@/lib/core/accounting';
 import { MINUTE_MS, SECOND_MS } from '@/lib/core/constants';
-import { defaultSettings, initialUsageState } from '@/lib/core/settings';
+import { defaultSettings } from '@/lib/core/settings';
+import { initialUsageState } from '@/lib/core/usage';
 
 export const S = SECOND_MS;
 export const M = MINUTE_MS;

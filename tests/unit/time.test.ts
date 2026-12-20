@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dayKey, formatClock, formatDuration, nextLocalMidnight } from '@/lib/core/time';
-import { HEARTBEAT_MS, MAX_GAP_MS, timingFor } from '@/lib/core/constants';
+import type { BuildFlavor } from '@/types/settings';
+import { HEARTBEAT_MS, MAX_GAP_MS, parseFlavor, timingFor } from '@/lib/core/constants';
 
 const H = 3_600_000;
 
@@ -96,5 +97,18 @@ describe('timingFor', () => {
     expect(timingFor('e2e')).toEqual(timingFor('development'));
     expect(HEARTBEAT_MS.production).toBeLessThan(MAX_GAP_MS.production);
     expect(HEARTBEAT_MS.e2e).toBeLessThan(MAX_GAP_MS.e2e);
+  });
+});
+
+describe('parseFlavor', () => {
+  it('maps known modes and treats anything else as production', () => {
+    expect(parseFlavor('production')).toBe('production');
+    expect(parseFlavor('development')).toBe('development');
+    expect(parseFlavor('e2e')).toBe('e2e');
+    for (const mode of ['staging', '', 'PRODUCTION', undefined]) expect(parseFlavor(mode)).toBe('production');
+  });
+
+  it('timingFor throws on an unknown flavour instead of returning undefined timings', () => {
+    expect(() => timingFor('staging' as BuildFlavor)).toThrow(/Unknown build flavour/);
   });
 });

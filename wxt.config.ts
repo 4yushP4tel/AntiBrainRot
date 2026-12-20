@@ -1,4 +1,6 @@
+import path from 'node:path';
 import { defineConfig } from 'wxt';
+import { PROFILES_DIR } from './scripts/paths.mjs';
 
 const YOUTUBE_MATCHES = [
   '*://*.youtube.com/*',
@@ -25,6 +27,6 @@ export default defineConfig({
   webExt: {
     disabled: process.env.ABR_NO_BROWSER === '1',
     binaries: { chrome: process.env.ABR_CHROME_BIN ?? CHROME_BINARY },
-    chromiumArgs: ['--user-data-dir=./.profiles/wxt-chrome'],
+    chromiumArgs: [`--user-data-dir=${path.join(PROFILES_DIR, 'wxt-chrome')}`],
   },
 });

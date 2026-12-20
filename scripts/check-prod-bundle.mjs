@@ -5,8 +5,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PROD_DIR } from './paths.mjs';
 
-const FORBIDDEN_STRINGS = ['__abrTest', 'abr-dev'];
-const FORBIDDEN_PERMISSIONS = ['tabs', 'scripting'];
+const FORBIDDEN_STRINGS = [
+  '__abrTest',
+  'abr-dev',
+  'dev:advanceClock',
+  'dev:setUsage',
+  'dev:setLimits',
+  'dev:reset',
+  'dev:reload',
+  'dev:fireAlarms',
+];
+// Exact allow-lists: the prod manifest must request exactly these, nothing more, nothing less.
+const ALLOWED_PERMISSIONS = ['storage', 'alarms', 'declarativeNetRequest', 'notifications'];
+const ALLOWED_HOSTS = ['*://*.youtube.com/*', '*://youtu.be/*', '*://*.youtube-nocookie.com/*'];
+const FORBIDDEN_MANIFEST_KEYS = ['optional_permissions', 'optional_host_permissions', 'externally_connectable'];
 const TEXT_EXT = new Set(['.js', '.mjs', '.html', '.css', '.json']);
 
 const errors = [];
@@ -17,9 +29,17 @@ if (!fs.existsSync(manifestPath)) {
 }
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-const permissions = [...(manifest.permissions ?? []), ...(manifest.optional_permissions ?? [])];
-for (const perm of FORBIDDEN_PERMISSIONS) {
-  if (permissions.includes(perm)) errors.push(`manifest.json requests forbidden permission "${perm}"`);
+const sameSet = (a, b) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+const permissions = manifest.permissions ?? [];
+const hosts = manifest.host_permissions ?? [];
+if (!sameSet(permissions, ALLOWED_PERMISSIONS)) {
+  errors.push(`manifest.json permissions are [${permissions.join(', ')}], expected exactly [${ALLOWED_PERMISSIONS.join(', ')}]`);
+}
+if (!sameSet(hosts, ALLOWED_HOSTS)) {
+  errors.push(`manifest.json host_permissions are [${hosts.join(', ')}], expected exactly [${ALLOWED_HOSTS.join(', ')}]`);
+}
+for (const key of FORBIDDEN_MANIFEST_KEYS) {
+  if (key in manifest) errors.push(`manifest.json must not contain "${key}"`);
 }
 if (/\(DEV\)/.test(manifest.name ?? '')) errors.push(`manifest name is "${manifest.name}" (dev build?)`);
 

@@ -1,9 +1,12 @@
 // Time accounting: heartbeats → daily/session usage, day rollover and the session state machine.
 // Pure: `now` is always a parameter and every function returns a NEW state (inputs are never mutated).
+//
+// Limit checks are written so that a corrupted (NaN) counter BLOCKS: `!(used < limit)`.
 import type { BuildFlavor, Settings } from '@/types/settings';
 import type { SessionState, UsageState } from '@/types/state';
 import { timingFor } from './constants';
-import { dayKey } from './time';
+import { dayKey, nextLocalMidnight } from './time';
+import { idleSession } from './usage';
 
 export interface HeartbeatInput {
   tabId: string | number;
@@ -11,31 +14,59 @@ export interface HeartbeatInput {
   now: number;
 }
 
-const IDLE_SESSION: Readonly<SessionState> = Object.freeze({
-  usedMs: 0,
-  startedAt: null,
-  lastActiveAt: null,
-  cooldownStartedAt: null,
-});
-
 const copyState = (s: UsageState): UsageState => ({
   ...s,
   session: { ...s.session },
   visibleTabs: { ...s.visibleTabs },
-  warnings: { ...s.warnings, firedMs: [...s.warnings.firedMs] },
+  warnings: { firedMs: [...s.warnings.firedMs] },
 });
 
-/** Monotonic clock: a `now` earlier than anything seen before is treated as the last seen time. */
-export function clampNow(state: UsageState, now: number): number {
-  return Math.max(now, state.lastSeenNow);
+/** `used` has reached `limit` (NaN counts as reached, so corruption fails closed). */
+export const atLimit = (used: number, limit: number): boolean => !(used < limit);
+
+/** Time left before `limit` (0 when reached or corrupted). */
+export const remainingOf = (used: number, limit: number): number => (used < limit ? limit - used : 0);
+
+const shift = (v: number | null, by: number): number | null => (v === null ? null : v - by);
+
+/**
+ * Brings the state's clock to `now`. A non-finite `now` is ignored (no time passes). If the clock went
+ * backwards by `d`, every stored timestamp — including the `dayResetsAt` guard — is shifted back by `d`,
+ * so durations keep being measured at the real rate and setting the clock back neither freezes counting
+ * nor resets the day. Forward jumps cannot be told apart from real time passing.
+ */
+export function advanceClock(state: UsageState, now: number): UsageState {
+  const next = copyState(state);
+  const last = Number.isFinite(state.lastSeenNow) ? state.lastSeenNow : now;
+  const t = Number.isFinite(now) ? now : last;
+  if (!Number.isFinite(t)) throw new Error('advanceClock: no valid time (now and lastSeenNow are not finite)');
+  const back = last - t;
+  if (back > 0) {
+    next.dayResetsAt -= back;
+    next.lastAccrualAt = shift(next.lastAccrualAt, back);
+    for (const id of Object.keys(next.visibleTabs)) next.visibleTabs[id] = (next.visibleTabs[id] as number) - back;
+    const s = next.session;
+    next.session = {
+      usedMs: s.usedMs,
+      startedAt: shift(s.startedAt, back),
+      lastActiveAt: shift(s.lastActiveAt, back),
+      cooldownStartedAt: shift(s.cooldownStartedAt, back),
+    };
+  }
+  next.lastSeenNow = t;
+  return next;
 }
 
-/** New local day → daily usage back to 0. Session and cooldown are untouched. */
+/**
+ * Daily rollover: only once `t >= dayResetsAt` (an absolute time fixed when the day started), then daily
+ * usage goes back to 0 and the next boundary is the next local midnight in the CURRENT time zone.
+ * Session and cooldown are untouched.
+ */
 export function rolloverDay(state: UsageState, t: number): UsageState {
   const next = copyState(state);
-  const key = dayKey(t);
-  if (key !== state.dayKey) {
-    next.dayKey = key;
+  if (!(t < state.dayResetsAt)) {
+    next.dayKey = dayKey(t);
+    next.dayResetsAt = nextLocalMidnight(t);
     next.dailyUsedMs = 0;
   }
   return next;
@@ -43,7 +74,7 @@ export function rolloverDay(state: UsageState, t: number): UsageState {
 
 /** End of the current cooldown, derived from CURRENT settings; null when not in cooldown. */
 export function cooldownEndsAt(session: SessionState, settings: Settings): number | null {
-  if (session.cooldownStartedAt === null || session.usedMs < settings.limits.sessionLimitMs) return null;
+  if (session.cooldownStartedAt === null || !atLimit(session.usedMs, settings.limits.sessionLimitMs)) return null;
   return session.cooldownStartedAt + settings.limits.cooldownMs;
 }
 
@@ -57,24 +88,25 @@ export function isCooldownActive(session: SessionState, settings: Settings, t: n
  * Session state machine at time `t` (IDLE → ACTIVE → COOLDOWN → IDLE):
  * - cooldown elapsed → IDLE;
  * - cooldown set but the session cap was raised above the usage → cooldown cleared (session continues);
- * - ACTIVE and a break ≥ cooldownMs since the last counted time → IDLE;
+ * - a break ≥ cooldownMs since the last counted time → IDLE;
  * - usage ≥ cap without a cooldown (e.g. cap lowered) → cooldown starts at `t`.
  */
 export function maybeResetSession(state: UsageState, t: number, settings: Settings): UsageState {
   const next = copyState(state);
   const { sessionLimitMs, cooldownMs } = settings.limits;
   let s = next.session;
+  const capped = atLimit(s.usedMs, sessionLimitMs);
 
   if (s.cooldownStartedAt !== null) {
-    if (s.usedMs >= sessionLimitMs) {
-      next.session = t >= s.cooldownStartedAt + cooldownMs ? { ...IDLE_SESSION } : s;
+    if (capped) {
+      if (!(t < s.cooldownStartedAt + cooldownMs)) next.session = idleSession();
       return next;
     }
     s = { ...s, cooldownStartedAt: null };
   }
-  if (s.usedMs > 0 && s.lastActiveAt !== null && t - s.lastActiveAt >= cooldownMs) {
-    s = { ...IDLE_SESSION };
-  } else if (s.usedMs > 0 && s.usedMs >= sessionLimitMs) {
+  if (s.lastActiveAt !== null && !(t - s.lastActiveAt < cooldownMs)) {
+    s = idleSession();
+  } else if (capped) {
     s = { ...s, cooldownStartedAt: t };
   }
   next.session = s;
@@ -82,19 +114,20 @@ export function maybeResetSession(state: UsageState, t: number, settings: Settin
 }
 
 /**
- * Clamp the clock, roll the day over and advance the session state machine.
- * The returned state's `lastSeenNow` is the effective (clamped) time.
+ * Advance the clock, roll the day over and advance the session state machine.
+ * The returned state's `lastSeenNow` is the effective time.
  */
 export function normalizeState(state: UsageState, now: number, settings: Settings): UsageState {
-  const t = clampNow(state, now);
-  const next = maybeResetSession(rolloverDay(state, t), t, settings);
+  const clocked = advanceClock(state, now);
+  const t = clocked.lastSeenNow;
+  const next = maybeResetSession(rolloverDay(clocked, t), t, settings);
   next.lastSeenNow = t;
   return next;
 }
 
 /** Daily budget used up or cooldown running. Expects a normalized state. */
 export function isBlocked(state: UsageState, settings: Settings, t: number): boolean {
-  return state.dailyUsedMs >= settings.limits.dailyLimitMs || isCooldownActive(state.session, settings, t);
+  return atLimit(state.dailyUsedMs, settings.limits.dailyLimitMs) || isCooldownActive(state.session, settings, t);
 }
 
 /** Whether some tab beat visibly within MAX_GAP of `t`. */
@@ -107,10 +140,11 @@ export function hasRecentVisibleTab(state: UsageState, t: number, maxGapMs: numb
  * Never counts while blocked, and never pushes usage past a limit. Mutates `next` (a private copy).
  */
 function accrue(next: UsageState, t: number, settings: Settings, maxGapMs: number): void {
-  if (next.lastAccrualAt === null || !hasRecentVisibleTab(next, t, maxGapMs)) return;
+  const from = next.lastAccrualAt;
+  if (from === null || !hasRecentVisibleTab(next, t, maxGapMs)) return;
   if (isBlocked(next, settings, t)) return;
-  const delta = Math.min(t - next.lastAccrualAt, maxGapMs);
-  if (delta <= 0) return;
+  const delta = Math.min(t - from, maxGapMs);
+  if (!(delta > 0)) return;
   const { dailyLimitMs, sessionLimitMs } = settings.limits;
   const added = Math.min(delta, dailyLimitMs - next.dailyUsedMs, sessionLimitMs - next.session.usedMs);
   next.dailyUsedMs += added;
@@ -120,8 +154,10 @@ function accrue(next: UsageState, t: number, settings: Settings, maxGapMs: numbe
     usedMs,
     startedAt: next.session.startedAt ?? t,
     lastActiveAt: t,
-    cooldownStartedAt:
-      usedMs >= sessionLimitMs ? (next.session.cooldownStartedAt ?? t) : next.session.cooldownStartedAt,
+    // The cooldown starts at the moment the cap was actually crossed.
+    cooldownStartedAt: atLimit(usedMs, sessionLimitMs)
+      ? (next.session.cooldownStartedAt ?? from + added)
+      : next.session.cooldownStartedAt,
   };
 }
 
@@ -129,7 +165,7 @@ function track(next: UsageState, tabId: string, visible: boolean, t: number, max
   if (visible) next.visibleTabs[tabId] = t;
   else delete next.visibleTabs[tabId];
   for (const [id, beat] of Object.entries(next.visibleTabs)) {
-    if (t - beat > maxGapMs) delete next.visibleTabs[id];
+    if (!(t - beat <= maxGapMs)) delete next.visibleTabs[id];
   }
   next.lastAccrualAt = t;
 }

@@ -146,20 +146,20 @@ describe('applySettingsChange (changes apply immediately)', () => {
     expect(status(s, cfg, T0 + 5 * M).phase).toBe('ok');
   });
 
-  it('resets fired warnings only when limits or thresholds change', () => {
-    const s0 = state({ warnings: { windowKey: 'w', firedMs: [5 * M] } });
-    expect(applySettingsChange(s0, DEFAULT_SETTINGS, settingsWith(), T0).warnings).toEqual({ windowKey: 'w', firedMs: [5 * M] });
+  it('keeps fired warnings unless the new limits re-arm them', () => {
+    const s0 = state({
+      dailyUsedMs: 56 * M,
+      session: { usedMs: 56 * M, startedAt: T0 - 56 * M, lastActiveAt: T0, cooldownStartedAt: null },
+      warnings: { firedMs: [5 * M] },
+    });
+    // Unrelated change (hide toggle): stays fired.
     const hideOnly = { ...settingsWith(), hide: { ...DEFAULT_SETTINGS.hide, shorts: false } };
-    expect(applySettingsChange(s0, DEFAULT_SETTINGS, hideOnly, T0).warnings.firedMs).toEqual([5 * M]);
-    for (const cfg of [
-      settingsWith({ dailyLimitMs: 90 * M }),
-      settingsWith({ sessionLimitMs: 90 * M }),
-      settingsWith({ cooldownMs: 90 * M }),
-      settingsWith({}, [10 * M, M]),
-      settingsWith({}, [5 * M]),
-    ]) {
-      expect(applySettingsChange(s0, DEFAULT_SETTINGS, cfg, T0).warnings).toEqual({ windowKey: 'w', firedMs: [] });
-    }
+    const kept = applySettingsChange(s0, DEFAULT_SETTINGS, hideOnly, T0);
+    expect(evaluate(kept, hideOnly, 'production', T0).state.warnings.firedMs).toEqual([5 * M]);
+    // Limits raised to 90/90: 34 min left → re-armed.
+    const raised = settingsWith({ dailyLimitMs: 90 * M, sessionLimitMs: 90 * M });
+    const s1 = applySettingsChange(s0, DEFAULT_SETTINGS, raised, T0);
+    expect(evaluate(s1, raised, 'production', T0).state.warnings.firedMs).toEqual([]);
   });
 });
 
@@ -185,53 +185,71 @@ describe('evaluate: warnings', () => {
       { thresholdMs: 5 * M, limitingKind: 'session', remainingMs: 5 * M, at: T0 + 5 * M },
       { thresholdMs: M, limitingKind: 'session', remainingMs: M, at: T0 + 9 * M },
     ]);
+    // Blocked (cooldown) at the end: crossed thresholds stay fired.
     expect(s.warnings.firedMs).toEqual([5 * M, M]);
   });
 
   it('reports daily as the limiting kind when the daily budget is smaller', () => {
     const daily = settingsWith({ dailyLimitMs: 3 * M, sessionLimitMs: 10 * M }, [5 * M, M]);
     const { events } = run(fresh(), T0, 4 * M, daily);
-    // The first counted beat crosses 5 min already (3 min budget): fires immediately, then 1 min.
-    expect(events.map((e) => [e.thresholdMs, e.limitingKind])).toEqual([
-      [5 * M, 'daily'],
-      [M, 'daily'],
+    // The very first beat is already under 5 min (3 min budget): fires immediately, then 1 min.
+    expect(events.map((e) => [e.thresholdMs, e.limitingKind, e.at])).toEqual([
+      [5 * M, 'daily', T0],
+      [M, 'daily', T0 + 2 * M],
     ]);
   });
 
   it('a jump past both thresholds fires only the smallest', () => {
-    const s = state({ dailyUsedMs: 0, session: { usedMs: 9.5 * M, startedAt: T0 - 9.5 * M, lastActiveAt: T0, cooldownStartedAt: null } });
+    const s = state({
+      session: { usedMs: 9.5 * M, startedAt: T0 - 9.5 * M, lastActiveAt: T0, cooldownStartedAt: null },
+      visibleTabs: { '1': T0 },
+    });
     const r = evaluate(s, cfg, 'production', T0);
     expect(r.warnings).toEqual([{ thresholdMs: M, limitingKind: 'session', remainingMs: 30 * S }]);
   });
 
-  it('a new session (after the cooldown) starts a new warning window', () => {
+  it('a new session (after the cooldown) re-arms the warnings', () => {
     const first = run(fresh(), T0, 11 * M);
     expect(first.events).toHaveLength(2);
     const second = run(first.s, T0 + 30 * M, 11 * M);
     expect(second.events.map((e) => e.thresholdMs)).toEqual([5 * M, M]);
-    expect(second.s.warnings.windowKey).not.toBe(first.s.warnings.windowKey);
   });
 
-  it('a new day starts a new warning window', () => {
+  it('a new day re-arms daily-limited warnings', () => {
     const daily = settingsWith({ dailyLimitMs: 6 * M, sessionLimitMs: 60 * M, cooldownMs: 10 * M }, [5 * M]);
     const late = new Date(2027, 0, 10, 23, 50).getTime();
     const day1 = run(fresh(late), late, 2 * M, daily);
     expect(day1.events).toHaveLength(1);
-    // Keep watching across midnight: daily resets, the session continues, the 5-min warning fires again.
+    // Keep watching across midnight: daily resets (6 min left > 5 min → re-armed), fires again a minute later.
     const day2 = run(day1.s, late + 2 * M + 15 * S, 15 * M, daily);
     expect(day2.events.map((e) => [e.thresholdMs, e.limitingKind])).toEqual([[5 * M, 'daily']]);
-    expect(day2.events[0]?.at).toBeGreaterThanOrEqual(nextLocalMidnight(late));
+    // The beat interval spanning midnight (23:59:45 → 00:00:00) counts toward the new day.
+    expect(day2.events[0]?.at).toBe(nextLocalMidnight(late) + 45 * S);
   });
 
-  it('no warnings while idle or blocked', () => {
+  it('a session-limited warning does not re-fire at midnight (session 30 / daily 120 / cooldown 60, start 23:34)', () => {
+    const c = settingsWith({ dailyLimitMs: 120 * M, sessionLimitMs: 30 * M, cooldownMs: 60 * M }, [5 * M, M]);
+    const start = new Date(2027, 0, 10, 23, 34).getTime();
+    const { events, s } = run(fresh(start), start, 32 * M, c);
+    expect(events).toEqual([
+      { thresholdMs: 5 * M, limitingKind: 'session', remainingMs: 5 * M, at: new Date(2027, 0, 10, 23, 59).getTime() },
+      { thresholdMs: M, limitingKind: 'session', remainingMs: M, at: new Date(2027, 0, 11, 0, 3).getTime() },
+    ]);
+    expect(s.dayKey).toBe('2027-01-11');
+  });
+
+  it('no warnings while nobody is watching or while blocked', () => {
+    // Under the threshold but no tab is beating (e.g. an alarm at midnight): nothing fires.
     const idle = state({ dailyUsedMs: 58 * M });
     const r = evaluate(idle, DEFAULT_SETTINGS, 'production', T0);
     expect(r.warnings).toEqual([]);
-    expect(r.state.warnings).toEqual({ windowKey: '2027-01-10|null', firedMs: [] });
-    // Same window again: ledger untouched.
-    expect(evaluate(r.state, DEFAULT_SETTINGS, 'production', T0).state.warnings).toEqual(r.state.warnings);
+    expect(r.state.warnings).toEqual({ firedMs: [] });
 
-    const blocked = state({ dailyUsedMs: 60 * M, session: { usedMs: 60 * M, startedAt: T0 - 60 * M, lastActiveAt: T0, cooldownStartedAt: T0 } });
+    const blocked = state({
+      dailyUsedMs: 60 * M,
+      session: { usedMs: 60 * M, startedAt: T0 - 60 * M, lastActiveAt: T0, cooldownStartedAt: T0 },
+      visibleTabs: { '1': T0 },
+    });
     expect(evaluate(blocked, DEFAULT_SETTINGS, 'production', T0).warnings).toEqual([]);
   });
 });
@@ -240,66 +258,48 @@ describe('evaluate: nextWakeAt', () => {
   const wake = (s: UsageState, settings: Settings = DEFAULT_SETTINGS, now = T0) =>
     evaluate(s, settings, 'production', now).nextWakeAt;
 
-  it('idle → next local midnight', () => {
+  it('idle or watching → the daily reset (warnings are driven by heartbeats, not alarms)', () => {
     expect(wake(fresh())).toBe(MIDNIGHT);
+    expect(wake(watch(fresh(), DEFAULT_SETTINGS, T0, 30 * M), DEFAULT_SETTINGS, T0 + 30 * M)).toBe(MIDNIGHT);
   });
 
-  it('in cooldown → the cooldown end when it is earlier than midnight', () => {
+  it('in cooldown → the cooldown end when it is earlier than the daily reset', () => {
     const cfg = settingsWith({ sessionLimitMs: 30 * M, cooldownMs: 10 * M });
     const s = state({ dailyUsedMs: 30 * M, session: { usedMs: 30 * M, startedAt: T0 - 30 * M, lastActiveAt: T0, cooldownStartedAt: T0 } });
     expect(wake(s, cfg)).toBe(T0 + 10 * M);
   });
 
-  it('cooldown ending after midnight → midnight first', () => {
+  it('cooldown ending after midnight → the daily reset first', () => {
     const late = new Date(2027, 0, 10, 23, 30).getTime();
     const s = deepFreeze({ ...fresh(late), session: { usedMs: 60 * M, startedAt: late - 60 * M, lastActiveAt: late, cooldownStartedAt: late } });
     expect(wake(s, DEFAULT_SETTINGS, late)).toBe(nextLocalMidnight(late));
   });
 
-  it('daily blocked → midnight', () => {
+  it('daily blocked → the daily reset', () => {
     expect(wake(state({ dailyUsedMs: 60 * M }))).toBe(MIDNIGHT);
   });
 
-  it('while watching → when the next unfired warning would be crossed', () => {
-    let s = watch(fresh(), DEFAULT_SETTINGS, T0, 30 * M);
-    const t = T0 + 30 * M;
-    expect(s.dailyUsedMs).toBe(30 * M);
-    expect(wake(s, DEFAULT_SETTINGS, t)).toBe(t + 30 * M - 5 * M);
-    // Once the 5-min warning has fired, the next wake is for the 1-min one.
-    s = deepFreeze({ ...s, warnings: { windowKey: `2027-01-10|${s.session.startedAt}`, firedMs: [5 * M] } });
-    expect(wake(s, DEFAULT_SETTINGS, t)).toBe(t + 30 * M - M);
-  });
-
-  it('ignores thresholds already behind and tabs that stopped beating', () => {
-    const s = watch(fresh(), settingsWith({}, [5 * M]), T0, 57 * M);
-    const t = T0 + 57 * M;
-    // 3 min left: the 5-min threshold is behind (at ≤ now) → only midnight.
-    expect(wake(s, settingsWith({}, [5 * M]), t)).toBe(MIDNIGHT);
-    // A tab that stopped beating (beyond MAX_GAP) does not schedule warnings.
-    const w = watch(fresh(), DEFAULT_SETTINGS, T0, 10 * M);
-    expect(wake(w, DEFAULT_SETTINGS, T0 + 11 * M)).toBe(MIDNIGHT);
-  });
-
-  it('picks the earliest wake', () => {
-    const late = new Date(2027, 0, 10, 23, 58).getTime();
-    const s = watch(fresh(late), DEFAULT_SETTINGS, late, 30 * S);
-    // Next warning would be ~55 min away, midnight is ~2 min away.
-    expect(wake(s, DEFAULT_SETTINGS, late + 30 * S)).toBe(nextLocalMidnight(late));
+  it('uses the stored dayResetsAt (not the current zone’s midnight)', () => {
+    const s = state({ dayResetsAt: T0 + 3 * M });
+    expect(wake(s)).toBe(T0 + 3 * M);
   });
 });
 
 describe('evaluate: state', () => {
-  it('rolls the day over, clamps the clock and does not mutate its input', () => {
+  it('rolls the day over, handles the clock going back and does not mutate its input', () => {
     const s = state({ dailyUsedMs: 60 * M, lastSeenNow: T0 });
     const snap = JSON.stringify(s);
     const r = evaluate(s, DEFAULT_SETTINGS, 'production', MIDNIGHT + 1);
     expect(r.state.dayKey).toBe('2027-01-11');
     expect(r.state.dailyUsedMs).toBe(0);
     expect(r.state.lastSeenNow).toBe(MIDNIGHT + 1);
+    expect(r.state.dayResetsAt).toBe(nextLocalMidnight(MIDNIGHT + 1));
     expect(JSON.stringify(s)).toBe(snap);
 
+    // Clock back to the previous day: no second rollover, the boundary moves back with the clock.
     const back = evaluate(r.state, DEFAULT_SETTINGS, 'production', T0);
-    expect(back.status.now).toBe(MIDNIGHT + 1);
+    expect(back.status.now).toBe(T0);
     expect(back.state.dayKey).toBe('2027-01-11');
+    expect(back.state.dayResetsAt).toBe(r.state.dayResetsAt - (MIDNIGHT + 1 - T0));
   });
 });
