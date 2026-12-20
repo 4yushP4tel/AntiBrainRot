@@ -61,6 +61,12 @@ export interface ResponseMap {
 }
 
 export type RequestType = RuntimeRequest['type'];
+
+/**
+ * Envelope the background router answers every request with. A rejected request (bad sender, invalid
+ * payload, handler error) gets `{ ok: false, error }`; `lib/shared/messaging.ts` unwraps it.
+ */
+export type MessageReply<T = unknown> = { ok: true; value: T } | { ok: false; error: string };
 export type RequestOf<T extends RequestType> = Extract<RuntimeRequest, { type: T }>;
 export type ResponseOf<T extends RequestType> = ResponseMap[T];
 
@@ -76,3 +82,26 @@ export type BackgroundPush =
   | { type: 'warning'; event: WarningEvent }
   | { type: 'block'; block: BlockInfo }
   | { type: 'config'; config: ContentConfig };
+
+// ---- Dev bridge (non-production builds only) ----
+
+/**
+ * Posted by the YouTube page's main world (e.g. from Claude in Chrome or DevTools) and forwarded to the
+ * background by `lib/content/dev-bridge.ts`: `window.postMessage({ source: 'abr-dev', cmd: 'setLimits', limits: { sessionLimitMs: 60000 } })`.
+ * `cmd` is a dev command name with or without its prefix, or `status`. Replies are posted back as `DevBridgeReply`.
+ */
+export interface DevBridgeRequest {
+  source: 'abr-dev';
+  cmd: string;
+  /** Echoed in the reply so the caller can match it. */
+  id?: string | number;
+  [field: string]: unknown;
+}
+
+export interface DevBridgeReply {
+  source: 'abr-dev-reply';
+  id: string | number | null;
+  ok: boolean;
+  value?: unknown;
+  error?: string;
+}

@@ -1,2 +1,43 @@
-const app = document.querySelector<HTMLElement>('#app');
-if (app) app.textContent = 'AntiBrainRot popup (placeholder)';
+// Popup: read-only status (no inputs; limits are changed on the options page only).
+import { browser } from 'wxt/browser';
+import type { StatusSnapshot } from '@/types/state';
+import { formatClock, formatDuration } from '@/lib/core/time';
+import { isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
+
+const REFRESH_MS = 1_000;
+
+const field = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+function render(status: StatusSnapshot): void {
+  const phase = field('phase');
+  if (phase) {
+    phase.dataset.phase = status.phase;
+    phase.textContent =
+      status.phase === 'blocked' && status.block
+        ? `Blocked until ${formatClock(status.block.until)} (${status.block.reasons.join(' + ')})`
+        : 'Counting while a YouTube tab is visible';
+  }
+  const { limits } = status.settings;
+  const set = (id: string, text: string) => {
+    const el = field(id);
+    if (el) el.textContent = text;
+  };
+  set('daily-used', `${formatDuration(status.dailyUsedMs)} of ${formatDuration(limits.dailyLimitMs)}`);
+  set('daily-left', formatDuration(status.remaining.dailyMs));
+  set('session-left', formatDuration(status.remaining.sessionMs));
+}
+
+async function refresh(): Promise<void> {
+  try {
+    render(await sendRequest({ type: 'getStatus' }));
+  } catch (error) {
+    const phase = field('phase');
+    if (phase) phase.textContent = `Status unavailable (${error instanceof Error ? error.message : String(error)})`;
+  }
+}
+
+browser.runtime.onMessage.addListener((message, sender) => {
+  if (sender.id === browser.runtime.id && isBackgroundPush(message) && message.type === 'status') render(message.status);
+});
+void refresh();
+setInterval(() => void refresh(), REFRESH_MS);

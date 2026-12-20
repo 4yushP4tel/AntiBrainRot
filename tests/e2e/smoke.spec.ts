@@ -14,8 +14,10 @@ test('service worker starts and the extension id is found', async ({ serviceWork
 
 test('extension pages load', async ({ context, extensionId }) => {
   const page = await context.newPage();
-  for (const name of ['popup', 'options', 'blocked']) {
+  for (const name of ['options', 'blocked']) {
     await page.goto(`chrome-extension://${extensionId}/${name}.html`);
     await expect(page.locator('#app')).toContainText(`AntiBrainRot ${name}`);
   }
+  await page.goto(`chrome-extension://${extensionId}/popup.html`);
+  await expect(page.locator('h1')).toHaveText('AntiBrainRot');
 });

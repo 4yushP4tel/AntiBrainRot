@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
+import type { ContentConfig } from '@/types/content';
 import type { HideSettings } from '@/types/settings';
 import {
   applyHideFlags,
@@ -10,7 +11,7 @@ import {
   offTokens,
   onHideSettingsChanged,
 } from '@/lib/content/flags';
-import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '@/lib/core/settings';
+import { DEFAULT_SETTINGS } from '@/lib/core/settings';
 
 const ALL_ON: HideSettings = { thumbnails: true, shorts: true, homeFeed: true, related: true };
 const ALL_OFF: HideSettings = { thumbnails: false, shorts: false, homeFeed: false, related: false };
@@ -72,46 +73,74 @@ describe('applyHideFlags', () => {
   });
 });
 
-describe('getHideSettings / onHideSettingsChanged (chrome.storage.local, read-only)', () => {
+describe('getHideSettings / onHideSettingsChanged (background messages, no storage)', () => {
   beforeEach(() => fakeBrowser.reset());
 
-  it('defaults to everything hidden when nothing is stored', async () => {
-    expect(await getHideSettings()).toEqual(ALL_ON);
+  const config = (hide: unknown): ContentConfig =>
+    ({ hide, heartbeatMs: 2000, devBridge: true, blockedUrl: 'chrome-extension://x/blocked.html' }) as ContentConfig;
+
+  it('asks the background for the content config', async () => {
+    const request = vi.fn(async () => config({ ...ALL_ON, homeFeed: false }));
+    expect(await getHideSettings(request)).toEqual({ ...ALL_ON, homeFeed: false });
+    expect(request).toHaveBeenCalledOnce();
   });
 
-  it('reads the stored hide settings, failing closed per key', async () => {
-    await fakeBrowser.storage.local.set({
-      [SETTINGS_STORAGE_KEY]: { hide: { thumbnails: false, shorts: 'false', related: false } },
+  it('uses the getContentConfig request by default', async () => {
+    fakeBrowser.runtime.onMessage.addListener((msg: unknown, _sender, sendResponse: (r: unknown) => void) => {
+      expect(msg).toEqual({ type: 'getContentConfig' });
+      sendResponse({ ok: true, value: config({ ...ALL_ON, related: false }) });
+      return true;
     });
-    expect(await getHideSettings()).toEqual({ thumbnails: false, shorts: true, homeFeed: true, related: false });
+    expect(await getHideSettings()).toEqual({ ...ALL_ON, related: false });
   });
 
-  it('fails closed when storage throws', async () => {
-    vi.spyOn(fakeBrowser.storage.local, 'get').mockRejectedValueOnce(new Error('boom'));
+  it('fails closed per key on malformed data', async () => {
+    expect(await getHideSettings(async () => config({ thumbnails: false, shorts: 'false', related: false }))).toEqual({
+      thumbnails: false,
+      shorts: true,
+      homeFeed: true,
+      related: false,
+    });
+  });
+
+  it('fails closed when the background errors or is unreachable', async () => {
+    expect(await getHideSettings(() => Promise.reject(new Error('boom')))).toEqual(ALL_ON);
+    // fakeBrowser: no listener → sendMessage rejects.
     expect(await getHideSettings()).toEqual(ALL_ON);
   });
 
-  it('reports changes of the settings key only, and can unsubscribe', async () => {
+  it('never reads chrome.storage', async () => {
+    const get = vi.spyOn(fakeBrowser.storage.local, 'get');
+    await getHideSettings(async () => config(ALL_OFF));
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('reports config pushes from this extension only, and can unsubscribe', () => {
+    const listeners = new Set<(m: unknown, s: { id?: string }) => void>();
+    const events = { addListener: (l: never) => void listeners.add(l), removeListener: (l: never) => void listeners.delete(l) };
+    const emit = (m: unknown, id = 'me') => listeners.forEach((l) => l(m, { id }));
     const cb = vi.fn();
-    const off = onHideSettingsChanged(cb);
-    await fakeBrowser.storage.local.set({ other: 1 });
+    const off = onHideSettingsChanged(cb, events, 'me');
+
+    emit({ type: 'status', status: {} });
+    emit({ type: 'config', config: config(ALL_OFF) }, 'someone-else');
+    emit({ type: 'config' });
     expect(cb).not.toHaveBeenCalled();
 
-    await fakeBrowser.storage.local.set({ [SETTINGS_STORAGE_KEY]: { hide: { homeFeed: false } } });
+    emit({ type: 'config', config: config({ ...ALL_ON, homeFeed: false }) });
     expect(cb).toHaveBeenLastCalledWith({ ...ALL_ON, homeFeed: false });
-
-    await fakeBrowser.storage.local.remove(SETTINGS_STORAGE_KEY);
+    emit({ type: 'config', config: config({ homeFeed: 'no' }) });
     expect(cb).toHaveBeenLastCalledWith(ALL_ON);
 
     off();
-    await fakeBrowser.storage.local.set({ [SETTINGS_STORAGE_KEY]: { hide: ALL_OFF } });
+    emit({ type: 'config', config: config(ALL_OFF) });
     expect(cb).toHaveBeenCalledTimes(2);
   });
 
-  it('ignores other storage areas', async () => {
+  it('listens on runtime.onMessage by default', async () => {
     const cb = vi.fn();
     onHideSettingsChanged(cb);
-    await fakeBrowser.storage.sync.set({ [SETTINGS_STORAGE_KEY]: { hide: ALL_OFF } });
-    expect(cb).not.toHaveBeenCalled();
+    await fakeBrowser.runtime.onMessage.trigger({ type: 'config', config: config(ALL_OFF) }, { id: fakeBrowser.runtime.id }, () => undefined);
+    expect(cb).toHaveBeenCalledWith(ALL_OFF);
   });
 });

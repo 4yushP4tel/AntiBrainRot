@@ -1,7 +1,10 @@
 // Hide flags on <html>. hide.css hides everything by default ("fails closed"); the content script only
 // ADDS opt-out tokens to `html[data-abr-off]` for settings the user switched off.
+import { browser } from 'wxt/browser';
+import type { ContentConfig } from '@/types/content';
 import type { HideSettings } from '@/types/settings';
-import { readStoredHideSettings, watchStoredHideSettings } from '@/lib/shared/settings-storage';
+import { readHideSettings } from '@/lib/core/settings';
+import { isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
 
 export const OFF_ATTR = 'data-abr-off';
 
@@ -39,15 +42,36 @@ export function applyHideFlags(hide: HideSettings, root: FlagTarget = document.d
 }
 
 // ---- Settings source ----
-// Step 3 reads chrome.storage.local directly (read-only). Step 4 replaces these two functions with the
-// background's config messages/pushes; nothing else in the content script touches the settings source.
+// The content script never touches chrome.storage: the background answers `getContentConfig` and pushes
+// `config` whenever the settings change. These two functions are the only settings source it uses.
 
-/** Current hide settings (fails closed: everything hidden on error / missing data). */
-export function getHideSettings(): Promise<HideSettings> {
-  return readStoredHideSettings();
+/** Current hide settings from the background (fails closed: everything hidden on error / malformed data). */
+export async function getHideSettings(
+  request: () => Promise<ContentConfig> = () => sendRequest({ type: 'getContentConfig' }),
+): Promise<HideSettings> {
+  try {
+    return readHideSettings(await request());
+  } catch {
+    return readHideSettings(undefined);
+  }
 }
 
-/** Subscribes to hide-setting changes. Returns an unsubscribe function. */
-export function onHideSettingsChanged(cb: (hide: HideSettings) => void): () => void {
-  return watchStoredHideSettings(cb);
+type PushListener = (message: unknown, sender: { id?: string }) => void;
+export interface PushEvents {
+  addListener(listener: PushListener): void;
+  removeListener(listener: PushListener): void;
+}
+
+/** Subscribes to `config` pushes from the background. Returns an unsubscribe function. */
+export function onHideSettingsChanged(
+  cb: (hide: HideSettings) => void,
+  events: PushEvents = browser.runtime.onMessage as unknown as PushEvents,
+  extensionId: string = browser.runtime.id,
+): () => void {
+  const listener: PushListener = (message, sender) => {
+    if (sender.id !== extensionId || !isBackgroundPush(message) || message.type !== 'config') return;
+    cb(readHideSettings(message.config));
+  };
+  events.addListener(listener);
+  return () => events.removeListener(listener);
 }

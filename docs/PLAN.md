@@ -134,7 +134,7 @@ setting the system clock forward (no trusted time source; clock set back and tim
 | 1 | Bootstrap WXT, configs, hello-world entrypoints, `types/` stubs, probes | Done |
 | 2 | `types/*` + `lib/core/*` | Done (116 unit tests, 100% statement/branch coverage on `lib/core`; review fixes: TZ-safe rollover, clock-back rebase, NaN fail-closed, warning re-arm, exact-allow-list prod check) |
 | 3 | Selectors, `hide.css`, flags, Shorts redirect | Done (real Chrome verified 2026-12-20) (fail-closed `hide.css`, `lib/content/{flags,shorts}.ts`, DNR Shorts rule id 3 in `lib/background/blocking.ts`; 173 unit tests, 12 e2e; selectors in `docs/SELECTORS.md`) |
-| 4 | Background store/clock/router, heartbeat, alarms, dev hooks | Not started |
+| 4 | Background store/clock/router, heartbeat, alarms, dev hooks | Done (`lib/background/{store,clock,router,controller,alarms,notify,dev}.ts`, `lib/content/{heartbeat,dev-bridge}.ts`, read-only popup; content script gets settings only by message; probes: `storage.local.setAccessLevel(TRUSTED_CONTEXTS)` works, `tabs.query({url})` works with host permissions only, headless Chromium cannot hide a tab (hidden-tab rule unit-tested), pagehide beat is lost on cross-process navigations (harmless, stale entry expires after MAX_GAP); 262 unit tests, 20 e2e) |
 | 5 | Warnings + blocking | Not started |
 | 6 | Options page + popup | Not started |
 | 7 | Scripts, CI, TESTING/PRIVACY docs, README | Not started (minimal `start`/`launch`/`dev:real` scripts exist from Step 1; `docs/HOW_TO.md` written early, replaces RUNNING/DEPLOYMENT) |

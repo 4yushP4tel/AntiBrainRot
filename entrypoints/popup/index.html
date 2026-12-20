@@ -4,9 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AntiBrainRot</title>
+    <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <main id="app"></main>
+    <main id="app" aria-live="polite">
+      <h1>AntiBrainRot</h1>
+      <p id="phase" data-testid="phase">Loading...</p>
+      <dl>
+        <dt>Used today</dt>
+        <dd data-testid="daily-used">-</dd>
+        <dt>Left today</dt>
+        <dd data-testid="daily-left">-</dd>
+        <dt>Left this session</dt>
+        <dd data-testid="session-left">-</dd>
+      </dl>
+      <p id="note" class="note">Limits can be changed on the settings page.</p>
+    </main>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>
