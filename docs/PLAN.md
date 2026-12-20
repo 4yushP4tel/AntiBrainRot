@@ -129,7 +129,7 @@ YouTube DOM changes (fail-closed CSS + `@live` tests + SELECTORS.md); DNR may no
 |---|---|---|
 | 0 | Repo + private GitHub remote | Done |
 | 1 | Bootstrap WXT, configs, hello-world entrypoints, `types/` stubs, probes | Done |
-| 2 | `types/*` + `lib/core/*` | Not started |
+| 2 | `types/*` + `lib/core/*` | Done (99 unit tests, 100% statement/branch coverage on `lib/core`) |
 | 3 | Selectors, `hide.css`, flags, Shorts redirect | Not started |
 | 4 | Background store/clock/router, heartbeat, alarms, dev hooks | Not started |
 | 5 | Warnings + blocking | Not started |
@@ -137,6 +137,33 @@ YouTube DOM changes (fail-closed CSS + `@live` tests + SELECTORS.md); DNR may no
 | 7 | Scripts, CI, RUNNING/TESTING/DEPLOYMENT/PRIVACY docs, README | Not started (minimal `start`/`launch`/`dev:real` scripts exist from Step 1) |
 | 8 | `docs/main.md` + `docs/architecture.html` | Not started |
 | 9 | Hardening + final acceptance | Not started |
+
+## Session semantics (implemented in `lib/core/`, Step 2)
+All rules live in pure functions (`now` is always a parameter); the background only stores state and applies the results.
+- **What counts:** time is counted only while at least one YouTube tab sent a *visible* heartbeat within `MAX_GAP`
+  (20 s prod, 5 s dev/e2e). Each heartbeat adds the time since the last accounted moment, capped at `MAX_GAP`, once —
+  no matter how many tabs are beating, so several tabs never double-count. A hidden heartbeat stops that tab counting.
+- **Clock going backwards:** the clock is clamped to the largest time seen; going back adds nothing and never resets the day.
+- **Daily budget:** resets at local midnight (calendar-based, correct on 23 h/25 h DST days). Only the daily counter
+  resets at midnight; the session and any cooldown carry on.
+- **Session:** IDLE (nothing used) → ACTIVE (first counted time) → COOLDOWN when session usage reaches the session cap.
+  The cooldown lasts `cooldownMs` from the moment the cap was hit; when it ends the session is IDLE again (fresh cap).
+  A break with no counted time at least as long as the cooldown also resets the session to IDLE; a shorter break does not.
+- **Blocked** when the daily budget is used up (reason `daily`, until next local midnight) and/or a cooldown is running
+  (reason `cooldown`, until cooldown end). With both, both reasons are shown and the block lasts until the later end.
+  Nothing is counted while blocked, and usage never goes past a limit.
+- **Settings apply immediately, even while blocked:** the cooldown end is always derived from the *current* settings.
+  Raising the daily limit lifts a daily block; raising the session cap above usage ends the cooldown (the session
+  continues); lowering a limit below usage blocks at once (a cooldown starts now); shortening the cooldown moves its end
+  earlier (or ends it). Changing limits or warning thresholds resets the fired-warnings ledger.
+- **Warnings:** each threshold (default 5 min and 1 min left of the smaller of daily/session remaining) fires once per
+  window (`day|sessionStart`, so a new day or a new session re-arms them), only while a session is running and not blocked.
+  If one step crosses several thresholds only the smallest fires.
+- **Wake-ups:** the next alarm is the earliest of next local midnight, the cooldown end, and (while a tab is being watched)
+  the moment the next unfired warning would be reached.
+- **Note:** with the defaults 60 / 60 / 60 min, a single session that starts the day hits the session cap and the daily
+  budget at the same moment, so the block shows both reasons and lasts until midnight; the cooldown only matters when the
+  session cap is smaller than the daily budget (e.g. session 30 / cooldown 60).
 
 ## Probe results (Step 1, 2026-12-20)
 Toolchain installed: wxt 0.21.5, vite 8.4.4, typescript 6.0.3, web-ext 10.10.0, vitest 5.1.2,

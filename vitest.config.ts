@@ -14,6 +14,10 @@ export default defineConfig({
       provider: 'v8',
       include: ['lib/**/*.ts'],
       reporter: ['text', 'html'],
+      // The pure core must stay (almost) fully covered.
+      thresholds: {
+        'lib/core/**/*.ts': { branches: 95, functions: 95, lines: 95, statements: 95 },
+      },
     },
   },
 });
