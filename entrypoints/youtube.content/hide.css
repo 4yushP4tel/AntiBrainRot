@@ -1,5 +1,5 @@
 /*
- * AntiBrainRot hide rules — injected by the manifest at document_start.
+ * AntiBrainRot hide rules, injected by the manifest at document_start.
  *
  * FAIL CLOSED: every rule applies unless the content script added the matching opt-out token to
  * <html data-abr-off="…"> (tokens: thumbs, shorts, home, related). The content script only ever ADDS
@@ -64,6 +64,10 @@ html:not([data-abr-off~='shorts']) yt-lockup-view-model:has(a[href^='/shorts/'])
 /* Navigation entries (full guide, mini guide, mobile pivot bar). */
 html:not([data-abr-off~='shorts']) ytd-guide-entry-renderer:has(a[href^='/shorts']),
 html:not([data-abr-off~='shorts']) ytd-mini-guide-entry-renderer:has(a[href^='/shorts']),
+/* The full guide's Shorts link has no href (YouTube navigates in JS), only title="Shorts".
+   "Shorts" is a brand name that YouTube does not translate. Verified live 2026-12-20. */
+html:not([data-abr-off~='shorts']) ytd-guide-entry-renderer:has(a[title='Shorts']),
+html:not([data-abr-off~='shorts']) ytd-mini-guide-entry-renderer:has(a[title='Shorts']),
 html:not([data-abr-off~='shorts']) ytm-pivot-bar-item-renderer:has(a[href^='/shorts']),
 /* The Shorts player (normally never shown: /shorts/<id> is redirected to /watch?v=<id>). */
 html:not([data-abr-off~='shorts']) ytd-shorts,
@@ -78,7 +82,7 @@ html:not([data-abr-off~='home']) ytd-browse[page-subtype='home'] ytd-rich-grid-r
 }
 
 html:not([data-abr-off~='home']) ytd-browse[page-subtype='home']:not([hidden])::before {
-  content: 'Home feed hidden by AntiBrainRot \2014  use search';
+  content: 'Home feed hidden by AntiBrainRot. Use search to find videos.';
   display: block;
   box-sizing: border-box;
   width: 100%;

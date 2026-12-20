@@ -1,4 +1,4 @@
-# Plan: AntiBrainRot — Chrome extension that hides YouTube thumbnails and enforces hard time limits
+# Plan: AntiBrainRot, a Chrome extension that hides YouTube thumbnails and enforces hard time limits
 
 ## Context
 The user wants a Chrome extension (**AntiBrainRot**) that stops YouTube from being a time sink:
@@ -11,7 +11,7 @@ tested automatically and in the user's real Chrome, built by agents in a build-t
 
 ### Already verified this session
 - Claude in Chrome is connected (1 browser, macOS): opening a tab and loading youtube.com works (screenshot OK).
-- `chrome://extensions` **cannot** be opened by automation (Chrome blocks internal pages — no setting fixes this).
+- `chrome://extensions` **cannot** be opened by automation (Chrome blocks internal pages; no setting fixes this).
   → The user must click **Load unpacked** once; afterwards WXT's dev server auto-reloads the extension, so no further manual steps.
 - Tooling: Node 24.2, npm 11.3, git 2.45 (identity = the user), gh logged in as 4yushP4tel (repo+workflow scopes),
   Chrome 159, Playwright Chromium 1223 cached (→ pin `@playwright/test@1.60.0`).
@@ -29,7 +29,7 @@ tested automatically and in the user's real Chrome, built by agents in a build-t
 | Stack | TypeScript + **WXT**; Vitest (unit) + Playwright (e2e) |
 | Testing | Both: automated (Playwright Chromium) + real Chrome via Claude in Chrome |
 | Distribution | Just the user for now; **document** future deployment only |
-| Git | **Private GitHub repo `AntiBrainRot`, created before anything else.** Commit + push after every successful step. Commits authored by the user only: **no `Co-Authored-By` trailer, no body — a single `-m "<message>"` line** (e.g. `feat: add time accounting core`) |
+| Git | **Private GitHub repo `AntiBrainRot`, created before anything else.** Commit + push after every successful step. Commits authored by the user only: **no `Co-Authored-By` trailer, no body, just a single `-m "<message>"` line** (e.g. `feat: add time accounting core`) |
 
 Recommended defaults for the open minor points (change at approval if wanted): music.youtube.com and m.youtube.com are
 counted and blocked; embeds on other sites are blocked during lockout but not counted; block page shows reason + countdown,
@@ -37,7 +37,7 @@ no settings link.
 ⚠️ Note: with 60/60/60 the session cap and daily budget are hit at the same moment, so the cooldown never kicks in.
 Defaults stay as chosen; the settings page makes it easy to set e.g. session 30 / cooldown 60.
 
-## Architecture (summary — full detail goes in `docs/main.md` and `docs/PLAN.md`)
+## Architecture (summary; full detail goes in `docs/main.md` and `docs/PLAN.md`)
 - **Content script** `entrypoints/youtube.content/` (`*://*.youtube.com/*`, `document_start`): `hide.css` injected via
   manifest (fails closed: hidden by default, opt-out tokens on `html[data-abr-off]`); heartbeat every 15 s while visible +
   on `visibilitychange/pageshow/pagehide`; one-off timer for exact limit time; in-page toast (closed shadow root); on
@@ -45,8 +45,8 @@ Defaults stay as chosen; the settings page makes it easy to set e.g. session 30 
 - **Background service worker** `entrypoints/background.ts`: all state in `chrome.storage.local` behind a promise-queue
   `mutate()`; no `setInterval`; listeners at top level; `evaluateAndApply(now)` on every message/alarm/startup →
   status, DNR rules, alarms, pushes. Router validates sender (`saveSettings` only from the options page; `dev:*` compiled out of prod).
-- **Pure core** `lib/core/` (accounting, evaluate, warnings, time, settings, constants) — no browser APIs, `now` passed in, ~100% unit-tested.
-- **Blocking**: DNR dynamic rules — (1) redirect `main_frame` youtube.com/youtu.be/youtube-nocookie → `/blocked.html`,
+- **Pure core** `lib/core/` (accounting, evaluate, warnings, time, settings, constants), no browser APIs, `now` passed in, ~100% unit-tested.
+- **Blocking**: DNR dynamic rules, (1) redirect `main_frame` youtube.com/youtu.be/youtube-nocookie → `/blocked.html`,
   (2) block `sub_frame` embeds, (3) Shorts → watch redirect when not blocked; plus `tabs.onUpdated` fallback and
   content-script check on start/`pageshow` (bfcache, YouTube SW). One `abr-wake` alarm at the earliest of cooldown end /
   midnight / next warning; status is also re-evaluated lazily so late alarms never keep you blocked.
@@ -80,9 +80,9 @@ tests/unit/*.test.ts   tests/e2e/{fixtures.ts, helpers/sw.ts, pages/*.html, *.sp
 ```
 
 ## Docs
-- **`docs/main.md`** — architecture + tech stack: what each component does, how they talk (messages, storage, DNR, alarms),
+- **`docs/main.md`**: explains the architecture and tech stack: what each component does, how they talk (messages, storage, DNR, alarms),
   the session/daily state machine, blocking flow, why WXT/TypeScript/Vitest/Playwright, folder layout.
-- **`docs/architecture.html`** — self-contained custom HTML/SVG page (no external deps, light/dark) with three diagrams:
+- **`docs/architecture.html`**: self-contained custom HTML/SVG page (no external deps, light/dark) with three diagrams:
   (1) components + message arrows, (2) limit state machine, (3) block-sequence timeline. Checked in real Chrome via Claude in Chrome.
 - `docs/PLAN.md` (this plan + milestone status table + probe results + risks), `RUNNING.md`, `TESTING.md`,
   `DEPLOYMENT.md` (Web Store: $5 account, listing assets, single-purpose + permission justifications, privacy policy,
@@ -100,7 +100,7 @@ tests/unit/*.test.ts   tests/e2e/{fixtures.ts, helpers/sw.ts, pages/*.html, *.sp
 ## Steps (each = build-test-fix loop, then commit + push)
 **Loop per step:** implement → `typecheck && lint` → unit tests → e2e → Claude in Chrome checks (main session) →
 **Code Reviewer** agent review (bypasses, double counting, DST, permission creep) → fix → repeat; escalate to user after 3 failing rounds.
-When green: `git add -A && git commit -m "<single line>" && git push` — no body, no co-author trailer. Commits may also be made at smaller green checkpoints within a step.
+When green: `git add -A && git commit -m "<single line>" && git push`, no body, no co-author trailer. Commits may also be made at smaller green checkpoints within a step.
 
 | # | Step | Agents | Exit criteria |
 |---|---|---|---|
@@ -123,7 +123,7 @@ When green: `git add -A && git commit -m "<single line>" && git push` — no bod
 
 ## Risks
 YouTube DOM changes (fail-closed CSS + `@live` tests + SELECTORS.md); DNR may not catch navigations started from other sites (onUpdated fallback); late alarms (lazy re-evaluation); WXT runner may not load into Chrome 159 (fallback: Playwright Chromium / manual Load unpacked); testing in real Chrome affects the user's actual YouTube while the dev build is loaded; known escape hatches by design: settings page, disabling the extension, incognito (unless allowed), other browsers/profiles,
-setting the system clock forward (no trusted time source; clock set back and time-zone changes are handled — see Session semantics).
+setting the system clock forward (no trusted time source; clock set back and time-zone changes are handled; see Session semantics).
 
 ## Status
 | # | Step | Status |
@@ -131,7 +131,7 @@ setting the system clock forward (no trusted time source; clock set back and tim
 | 0 | Repo + private GitHub remote | Done |
 | 1 | Bootstrap WXT, configs, hello-world entrypoints, `types/` stubs, probes | Done |
 | 2 | `types/*` + `lib/core/*` | Done (116 unit tests, 100% statement/branch coverage on `lib/core`; review fixes: TZ-safe rollover, clock-back rebase, NaN fail-closed, warning re-arm, exact-allow-list prod check) |
-| 3 | Selectors, `hide.css`, flags, Shorts redirect | Automated done, awaiting real-Chrome check (fail-closed `hide.css`, `lib/content/{flags,shorts}.ts`, DNR Shorts rule id 3 in `lib/background/blocking.ts`; 173 unit tests, 12 e2e; selectors in `docs/SELECTORS.md`) |
+| 3 | Selectors, `hide.css`, flags, Shorts redirect | Done (real Chrome verified 2026-12-20) (fail-closed `hide.css`, `lib/content/{flags,shorts}.ts`, DNR Shorts rule id 3 in `lib/background/blocking.ts`; 173 unit tests, 12 e2e; selectors in `docs/SELECTORS.md`) |
 | 4 | Background store/clock/router, heartbeat, alarms, dev hooks | Not started |
 | 5 | Warnings + blocking | Not started |
 | 6 | Options page + popup | Not started |
@@ -142,7 +142,7 @@ setting the system clock forward (no trusted time source; clock set back and tim
 ## Session semantics (implemented in `lib/core/`, Step 2)
 All rules live in pure functions (`now` is always a parameter); the background only stores state and applies the results.
 - **What counts:** time is counted only while at least one YouTube tab sent a *visible* heartbeat within `MAX_GAP`
-  (20 s prod, 5 s dev/e2e). Each heartbeat adds the time since the last accounted moment, capped at `MAX_GAP`, once —
+  (20 s prod, 5 s dev/e2e). Each heartbeat adds the time since the last accounted moment, capped at `MAX_GAP`, once:
   no matter how many tabs are beating, so several tabs never double-count. A hidden heartbeat stops that tab counting.
 - **Clock set back:** detected when `now` is earlier than the last seen time. Every stored timestamp (last accrual,
   tab beats, session start/last active/cooldown start and the `dayResetsAt` boundary) is shifted back by the same

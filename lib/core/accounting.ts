@@ -31,7 +31,7 @@ const shift = (v: number | null, by: number): number | null => (v === null ? nul
 
 /**
  * Brings the state's clock to `now`. A non-finite `now` is ignored (no time passes). If the clock went
- * backwards by `d`, every stored timestamp — including the `dayResetsAt` guard — is shifted back by `d`,
+ * backwards by `d`, every stored timestamp (including the `dayResetsAt` guard) is shifted back by `d`,
  * so durations keep being measured at the real rate and setting the clock back neither freezes counting
  * nor resets the day. Forward jumps cannot be told apart from real time passing.
  */
