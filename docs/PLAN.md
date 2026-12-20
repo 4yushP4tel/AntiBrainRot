@@ -1,0 +1,156 @@
+# Plan: AntiBrainRot — Chrome extension that hides YouTube thumbnails and enforces hard time limits
+
+## Context
+The user wants a Chrome extension (**AntiBrainRot**) that stops YouTube from being a time sink:
+it hides thumbnails/Shorts/home feed/related videos and enforces a **daily budget + per-session cap with cooldown**.
+When a limit is hit YouTube is blocked with **no "more time" button**; the only ways out are changing limits on the
+extension's own settings page (applies immediately, by the user's choice) or turning the extension off in
+`chrome://extensions`. It must be TypeScript (shared types in a top-level `types/` dir), runnable locally from a script,
+tested automatically and in the user's real Chrome, built by agents in a build-test-fix loop, and documented
+(including future deployment for other people). The project folder `/Users/ayushpatel/Documents/projects/youtubeExtension` is empty.
+
+### Already verified this session
+- Claude in Chrome is connected (1 browser, macOS): opening a tab and loading youtube.com works (screenshot OK).
+- `chrome://extensions` **cannot** be opened by automation (Chrome blocks internal pages — no setting fixes this).
+  → The user must click **Load unpacked** once; afterwards WXT's dev server auto-reloads the extension, so no further manual steps.
+- Tooling: Node 24.2, npm 11.3, git 2.45 (identity = the user), gh logged in as 4yushP4tel (repo+workflow scopes),
+  Chrome 159, Playwright Chromium 1223 cached (→ pin `@playwright/test@1.60.0`).
+
+## User decisions
+| Topic | Decision |
+|---|---|
+| Name | **AntiBrainRot** (manifest name; `AntiBrainRot (DEV)` for dev builds); code prefix `abr` |
+| Limits | Daily budget + per-session cap + cooldown. Defaults **60 / 60 / 60 min** |
+| Time counted | Only while a YouTube tab is **visible**; multiple tabs never double-count; daily reset at local midnight |
+| Thumbnails | Hidden, layout kept (blank box, titles stay, still clickable) |
+| Extras (toggleable, default on) | Hide Shorts (+ redirect `/shorts/ID` → `/watch?v=ID`), hide home feed, hide sidebar/related/end-screen, warnings at 5 and 1 min left |
+| Changing limits | Only on the extension's settings (options) page; changes apply **immediately, even while blocked**. Popup is status-only. Block page has no more-time/snooze button |
+| Browser | Chrome only |
+| Stack | TypeScript + **WXT**; Vitest (unit) + Playwright (e2e) |
+| Testing | Both: automated (Playwright Chromium) + real Chrome via Claude in Chrome |
+| Distribution | Just the user for now; **document** future deployment only |
+| Git | **Private GitHub repo `AntiBrainRot`, created before anything else.** Commit + push after every successful step. Commits authored by the user only: **no `Co-Authored-By` trailer, no body — a single `-m "<message>"` line** (e.g. `feat: add time accounting core`) |
+
+Recommended defaults for the open minor points (change at approval if wanted): music.youtube.com and m.youtube.com are
+counted and blocked; embeds on other sites are blocked during lockout but not counted; block page shows reason + countdown,
+no settings link.
+⚠️ Note: with 60/60/60 the session cap and daily budget are hit at the same moment, so the cooldown never kicks in.
+Defaults stay as chosen; the settings page makes it easy to set e.g. session 30 / cooldown 60.
+
+## Architecture (summary — full detail goes in `docs/main.md` and `docs/PLAN.md`)
+- **Content script** `entrypoints/youtube.content/` (`*://*.youtube.com/*`, `document_start`): `hide.css` injected via
+  manifest (fails closed: hidden by default, opt-out tokens on `html[data-abr-off]`); heartbeat every 15 s while visible +
+  on `visibilitychange/pageshow/pagehide`; one-off timer for exact limit time; in-page toast (closed shadow root); on
+  `block` push → pause videos + `location.replace(blocked.html)`; SPA `/shorts/` interception.
+- **Background service worker** `entrypoints/background.ts`: all state in `chrome.storage.local` behind a promise-queue
+  `mutate()`; no `setInterval`; listeners at top level; `evaluateAndApply(now)` on every message/alarm/startup →
+  status, DNR rules, alarms, pushes. Router validates sender (`saveSettings` only from the options page; `dev:*` compiled out of prod).
+- **Pure core** `lib/core/` (accounting, evaluate, warnings, time, settings, constants) — no browser APIs, `now` passed in, ~100% unit-tested.
+- **Blocking**: DNR dynamic rules — (1) redirect `main_frame` youtube.com/youtu.be/youtube-nocookie → `/blocked.html`,
+  (2) block `sub_frame` embeds, (3) Shorts → watch redirect when not blocked; plus `tabs.onUpdated` fallback and
+  content-script check on start/`pageshow` (bfcache, YouTube SW). One `abr-wake` alarm at the earliest of cooldown end /
+  midnight / next warning; status is also re-evaluated lazily so late alarms never keep you blocked.
+- **Accounting**: add `min(t - lastAccrualAt, MAX_GAP)` only if some tab beat visibly within MAX_GAP (20 s prod, 5 s dev);
+  clock-backwards clamp. Session: IDLE → ACTIVE → COOLDOWN (when session cap hit; ends after cooldown, or a break ≥ cooldown resets the session);
+  DAILY_EXHAUSTED until local midnight; both reasons can apply. Settings changes re-evaluated immediately.
+- **Pages**: `entrypoints/options/` (limits, toggles, dev panel in non-prod), `entrypoints/popup/` (status only),
+  `entrypoints/blocked/` (reason, end time, countdown, no buttons).
+- **Types** (`types/`, type-only): `settings.ts` (Settings, LimitSettings, HideSettings, WarningSettings, BuildFlavor),
+  `state.ts` (UsageState, SessionState, WarningLedger, BlockReason, BlockInfo, RemainingInfo, StatusSnapshot, EvaluateResult…),
+  `messages.ts` (RuntimeRequest union, ResponseMap, BackgroundPush, DevCommand), `content.ts` (ContentConfig, HeartbeatReason, ToastPayload),
+  `global.d.ts` (test hook typing). Imported as `@/types/...` (WXT built-in alias).
+- **Build flavours** (`import.meta.env.MODE`): `production` (minutes, no hooks), `development` (`wxt` dev server, seconds allowed,
+  dev bridge), `e2e` (`wxt build --mode e2e`). `scripts/check-prod-bundle.mjs` fails if dev hooks or `tabs`/`scripting` perms leak into prod.
+- Permissions: `storage, alarms, declarativeNetRequest, notifications`; hosts `*://*.youtube.com/*, *://youtu.be/*, *://*.youtube-nocookie.com/*`; `blocked.html` web-accessible.
+
+## File tree (key files)
+```
+README.md  package.json  tsconfig.json  wxt.config.ts  vitest.config.ts  playwright.config.ts  eslint.config.js  .gitignore  .nvmrc
+docs/ main.md  architecture.html  PLAN.md  RUNNING.md  TESTING.md  DEPLOYMENT.md  SELECTORS.md  PRIVACY.md
+types/ settings.ts  state.ts  messages.ts  content.ts  global.d.ts
+lib/core/ accounting.ts evaluate.ts warnings.ts time.ts settings.ts constants.ts
+lib/background/ store.ts clock.ts blocking.ts alarms.ts notify.ts router.ts dev.ts
+lib/content/ heartbeat.ts flags.ts toast.ts shorts.ts dev-bridge.ts
+lib/shared/ messaging.ts urls.ts
+entrypoints/ background.ts  youtube.content/{index.ts,hide.css}  popup/  options/  blocked/
+public/icon/ 16 32 48 128 .png
+scripts/ run-local.sh  dev-real-chrome.sh  launch-chromium.mjs  check-prod-bundle.mjs  paths.mjs
+tests/unit/*.test.ts   tests/e2e/{fixtures.ts, helpers/sw.ts, pages/*.html, *.spec.ts, live.spec.ts}
+.github/workflows/ci.yml   (written, runs once pushed)
+```
+
+## Docs
+- **`docs/main.md`** — architecture + tech stack: what each component does, how they talk (messages, storage, DNR, alarms),
+  the session/daily state machine, blocking flow, why WXT/TypeScript/Vitest/Playwright, folder layout.
+- **`docs/architecture.html`** — self-contained custom HTML/SVG page (no external deps, light/dark) with three diagrams:
+  (1) components + message arrows, (2) limit state machine, (3) block-sequence timeline. Checked in real Chrome via Claude in Chrome.
+- `docs/PLAN.md` (this plan + milestone status table + probe results + risks), `RUNNING.md`, `TESTING.md`,
+  `DEPLOYMENT.md` (Web Store: $5 account, listing assets, single-purpose + permission justifications, privacy policy,
+  `npm run zip`, optional `wxt submit`; alternative GitHub Release zip + Load unpacked), `SELECTORS.md`, `PRIVACY.md`; short README linking to docs.
+
+## Running locally
+| Command | What it does |
+|---|---|
+| `npm run start` (`scripts/run-local.sh`) | checks Node ≥22.4, installs, builds, then `--browser chromium` (default: opens Playwright Chromium window with AntiBrainRot loaded and youtube.com open, persistent profile) / `chrome` (`wxt` dev runner) / `manual` (prints Load-unpacked path); `--test` = second-based limits |
+| `npm run dev:real` (`scripts/dev-real-chrome.sh`) | builds dev to `.output/chrome-mv3-dev` with auto-reload for the user's real Chrome; prints one-time Load-unpacked steps |
+| `npm run build` / `zip` | prod build `.output/chrome-mv3` / Web Store zip |
+| `npm run check` / `verify` | typecheck+lint+unit+prod-bundle check / + e2e |
+| `npm test`, `npm run e2e`, `e2e:headed`, `e2e:live` | unit / Playwright / visible / against real youtube.com |
+
+## Steps (each = build-test-fix loop, then commit + push)
+**Loop per step:** implement → `typecheck && lint` → unit tests → e2e → Claude in Chrome checks (main session) →
+**Code Reviewer** agent review (bypasses, double counting, DST, permission creep) → fix → repeat; escalate to user after 3 failing rounds.
+When green: `git add -A && git commit -m "<single line>" && git push` — no body, no co-author trailer. Commits may also be made at smaller green checkpoints within a step.
+
+| # | Step | Agents | Exit criteria |
+|---|---|---|---|
+| 0 | Save the commit-style preference to memory. `git init -b main`, `.gitignore`, README stub; `gh repo create AntiBrainRot --private --source=. --remote=origin --push` | Git Workflow Master | Private repo exists with first commit pushed |
+| 1 | Bootstrap WXT (manual install: wxt, vite, typescript, web-ext, vitest, @playwright/test@1.60.0, eslint), configs, hello-world entrypoints, `types/` stubs, `docs/PLAN.md` + skeletons. Probes: WXT runner vs Chrome 159, custom-mode outDir, Vitest/WxtVitest compat, Playwright headless smoke | DevOps Automator | `npm run check` + smoke e2e pass; probe results in PLAN.md |
+| 2 | Complete `types/*` + `lib/core/*` | Frontend Developer | unit tests (accounting, two-tab no-double-count, midnight/DST, session/cooldown, settings changes, warnings, clock-backwards, sanitize, nextWakeAt) pass, ≥95% branch coverage |
+| 3 | **User clicks Load unpacked once** on `.output/chrome-mv3-dev` (with `dev:real` running). Main session inspects live YouTube DOM via Claude in Chrome → selectors; then `hide.css`, flags, Shorts redirect, fixtures, `SELECTORS.md` | Main session, Frontend Developer | hiding/shorts e2e pass; real-Chrome: 0 visible thumbnails, titles visible, Shorts/home/related hidden |
+| 4 | Background: store+queue, clock, router, heartbeat content script, alarms, status push, dev hooks/bridge | Frontend Developer | store/router unit + accounting e2e pass |
+| 5 | Warnings + blocking (DNR, tab redirect, onUpdated guard, blocked page, unblock) | Frontend Developer | warnings/blocking/unblock e2e pass; real-Chrome: with 60 s session / 120 s daily / 30 s cooldown see toast → block in all tabs → unblock after cooldown → daily block |
+| 6 | Options page (limits, toggles, immediate effect, dev panel) + popup (status only) | Frontend Developer | settings/popup e2e pass; options UI checked in real Chrome |
+| 7 | Scripts (`run-local.sh`, `dev-real-chrome.sh`, `launch-chromium.mjs`, `check-prod-bundle.mjs`), CI workflow, RUNNING/TESTING/DEPLOYMENT/PRIVACY docs, README | DevOps Automator | `npm run start` works from a clean clone; `npm run zip` works |
+| 8 | `docs/main.md` + `docs/architecture.html`, matched to the real code | Frontend Developer (HTML), main session (review) | page renders correctly in Chrome; content matches code |
+| 9 | Hardening: whole-repo bypass audit + fixes; final real-Chrome acceptance on the prod build | Code Reviewer, Frontend Developer, main session | no high/medium findings; `npm run verify` green; user signs off |
+
+## Verification
+- `npm run verify` (typecheck, lint, Vitest unit, prod-bundle check, Playwright e2e on the e2e build with YouTube served from local fixtures).
+- `npm run e2e:live` against real youtube.com to catch selector drift.
+- Real Chrome via Claude in Chrome (new window → youtube.com): count visible thumbnail `<img>` (expect 0), titles present, Shorts/home/related hidden, `/shorts/ID` → watch; set tiny limits through the dev bridge; screenshot toast, confirm every YouTube tab lands on `blocked.html` and new tabs are blocked; cooldown ends → access returns; daily exhausted → blocked until midnight; `dev:reset` afterwards. Tabs opened by Claude are closed after each check.
+- `git log` shows one-line commits authored by the user only, all pushed to the private repo.
+
+## Risks
+YouTube DOM changes (fail-closed CSS + `@live` tests + SELECTORS.md); DNR may not catch navigations started from other sites (onUpdated fallback); late alarms (lazy re-evaluation); WXT runner may not load into Chrome 159 (fallback: Playwright Chromium / manual Load unpacked); testing in real Chrome affects the user's actual YouTube while the dev build is loaded; known escape hatches by design: settings page, disabling the extension, incognito (unless allowed), other browsers/profiles.
+
+## Status
+| # | Step | Status |
+|---|---|---|
+| 0 | Repo + private GitHub remote | Done |
+| 1 | Bootstrap WXT, configs, hello-world entrypoints, `types/` stubs, probes | Done |
+| 2 | `types/*` + `lib/core/*` | Not started |
+| 3 | Selectors, `hide.css`, flags, Shorts redirect | Not started |
+| 4 | Background store/clock/router, heartbeat, alarms, dev hooks | Not started |
+| 5 | Warnings + blocking | Not started |
+| 6 | Options page + popup | Not started |
+| 7 | Scripts, CI, RUNNING/TESTING/DEPLOYMENT/PRIVACY docs, README | Not started (minimal `start`/`launch`/`dev:real` scripts exist from Step 1) |
+| 8 | `docs/main.md` + `docs/architecture.html` | Not started |
+| 9 | Hardening + final acceptance | Not started |
+
+## Probe results (Step 1, 2026-12-20)
+Toolchain installed: wxt 0.21.5, vite 8.4.4, typescript 6.0.3, web-ext 10.10.0, vitest 5.1.2,
+@vitest/coverage-v8 5.1.2, @playwright/test 1.60.0 (exact), eslint 10.17.0, typescript-eslint 8.76.0,
+@eslint/js 10.0.1, globals 17.15.0, @types/node 26.6.12.
+
+| Probe | Result |
+|---|---|
+| WXT dev runner (`npm run dev`) vs Chrome 159 | **Works.** web-ext 10.10 launches branded Chrome with `--remote-debugging-pipe --enable-unsafe-extension-debugging` and loads the extension over CDP (not `--load-extension`). Our `--user-data-dir=./.profiles/wxt-chrome` overrides web-ext's temp profile; the profile's Secure Preferences shows the extension at `.output/chrome-mv3-dev`, location 4 (unpacked), no disable reasons. |
+| `dev:real` (`ABR_NO_BROWSER=1`) | Builds `.output/chrome-mv3-dev`, prints "Load ... as an unpacked extension manually", no browser launched. |
+| Dev-mode manifest | WXT dev adds `tabs` + `scripting` permissions and `http://localhost/*`, and registers content scripts dynamically (no `content_scripts` in the dev manifest). The `e2e` and `production` builds have neither. |
+| Custom mode outDir | `wxt build --mode e2e` → `.output/chrome-mv3-e2e` (no collision with prod `.output/chrome-mv3`); no `outDirTemplate` override needed. Manifest name is `AntiBrainRot (DEV)` for every non-production mode. |
+| Content-script CSS | `import './hide.css'` adds `content-scripts/youtube.css` to the manifest `css` list **only if the file has at least one rule**; a comment-only file is dropped from prod/e2e builds (kept in dev). |
+| Vitest vs WxtVitest | Latest vitest 5.1.2 works with `WxtVitest()` (`wxt/testing/vitest-plugin`) and `fakeBrowser` (`wxt/testing/fake-browser`); `@/types/*` alias resolves. TZ fixed to `America/New_York` in `vitest.config.ts`. |
+| TypeScript version | typescript 7.x is `latest` on npm, but typescript-eslint 8.76 requires `typescript <6.1.0`, so TS is pinned to `~6.0.3`. |
+| Playwright headless extension smoke | Passes: Playwright Chromium (channel `chromium`, headless) loads `.output/chrome-mv3-e2e`, service worker `chrome-extension://<id>/background.js` found, popup/options/blocked pages render. |
+| `e2e:live` placeholder | `--grep @live --pass-with-no-tests` exits 0 (no live tests yet). `@live` tests are excluded from normal runs via `grepInvert` unless `ABR_LIVE=1`. |

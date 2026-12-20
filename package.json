@@ -1,0 +1,45 @@
+{
+  "name": "antibrainrot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chrome extension that hides YouTube thumbnails and distractions and enforces daily and per-session time limits.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.4"
+  },
+  "scripts": {
+    "postinstall": "wxt prepare",
+    "start": "bash scripts/run-local.sh",
+    "launch": "node scripts/launch-chromium.mjs",
+    "dev": "wxt",
+    "dev:real": "bash scripts/dev-real-chrome.sh",
+    "build": "wxt build",
+    "build:e2e": "wxt build --mode e2e",
+    "zip": "wxt zip",
+    "typecheck": "wxt prepare && tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "e2e": "npm run build:e2e && playwright test",
+    "e2e:headed": "npm run build:e2e && playwright test --headed",
+    "e2e:live": "npm run build:e2e && ABR_LIVE=1 playwright test --grep @live --pass-with-no-tests",
+    "check:prod": "npm run build && node scripts/check-prod-bundle.mjs",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run check:prod",
+    "verify": "npm run check && npm run e2e"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.60.0",
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "web-ext": "^10.10.0",
+    "wxt": "^0.21.5"
+  }
+}
