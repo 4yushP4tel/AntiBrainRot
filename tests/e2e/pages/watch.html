@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Watch - YouTube</title><style>/*COMMON*/</style></head>
+<body>
+<ytd-app>
+  <ytd-watch-flexy>
+    <div id="primary">
+      <div id="movie_player" class="html5-video-player">
+        <div class="ytp-cued-thumbnail-overlay"><div id="poster" class="ytp-cued-thumbnail-overlay-image" style="background-image: url(&quot;https://i.ytimg.com/vi/watch1/maxresdefault.jpg&quot;);"></div></div>
+        <div id="endscreen" class="ytp-endscreen-content">end screen</div>
+        <div id="fullscreen-grid" class="ytp-fullscreen-grid"><div class="ytp-fullscreen-grid-stills-container"><div id="wall-still" class="ytp-modern-videowall-still-image" style="background-image: url(&quot;https://i.ytimg.com/vi/wall1/hqdefault.jpg&quot;);"></div></div></div>
+        <div id="ce-card" class="ytp-ce-element">end-screen card</div>
+      </div>
+      <h1 id="watch-title">The video being watched</h1>
+    </div>
+    <div id="secondary">
+      <ytd-playlist-panel-renderer id="playlist">
+        <ytd-playlist-panel-video-renderer><ytd-thumbnail id="playlist-thumb"><a id="thumbnail" href="/watch?v=pl1&amp;list=PL1"><yt-image><img src="https://i.ytimg.com/vi/pl1/default.jpg" alt=""></yt-image></a></ytd-thumbnail><span id="playlist-title">Playlist item one</span></ytd-playlist-panel-video-renderer>
+      </ytd-playlist-panel-renderer>
+      <div id="related">
+        <ytd-watch-next-secondary-results-renderer id="related-results">
+          <yt-lockup-view-model><a href="/watch?v=rel1"><yt-thumbnail-view-model><div class="ytThumbnailViewModelImage"><img src="https://i.ytimg.com/vi/rel1/hqdefault.jpg" alt=""></div></yt-thumbnail-view-model></a><h3>Related one</h3></yt-lockup-view-model>
+          <yt-lockup-view-model><a href="/watch?v=rel2"><yt-thumbnail-view-model><div class="ytThumbnailViewModelImage"><img src="https://i.ytimg.com/vi/rel2/hqdefault.jpg" alt=""></div></yt-thumbnail-view-model></a><h3>Related two</h3></yt-lockup-view-model>
+        </ytd-watch-next-secondary-results-renderer>
+      </div>
+    </div>
+  </ytd-watch-flexy>
+</ytd-app>
+</body></html>

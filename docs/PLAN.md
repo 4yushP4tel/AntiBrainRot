@@ -131,7 +131,7 @@ setting the system clock forward (no trusted time source; clock set back and tim
 | 0 | Repo + private GitHub remote | Done |
 | 1 | Bootstrap WXT, configs, hello-world entrypoints, `types/` stubs, probes | Done |
 | 2 | `types/*` + `lib/core/*` | Done (116 unit tests, 100% statement/branch coverage on `lib/core`; review fixes: TZ-safe rollover, clock-back rebase, NaN fail-closed, warning re-arm, exact-allow-list prod check) |
-| 3 | Selectors, `hide.css`, flags, Shorts redirect | Not started |
+| 3 | Selectors, `hide.css`, flags, Shorts redirect | Automated done, awaiting real-Chrome check (fail-closed `hide.css`, `lib/content/{flags,shorts}.ts`, DNR Shorts rule id 3 in `lib/background/blocking.ts`; 173 unit tests, 12 e2e; selectors in `docs/SELECTORS.md`) |
 | 4 | Background store/clock/router, heartbeat, alarms, dev hooks | Not started |
 | 5 | Warnings + blocking | Not started |
 | 6 | Options page + popup | Not started |

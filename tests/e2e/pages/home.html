@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>YouTube</title><style>/*COMMON*/</style></head>
+<body>
+<ytd-app>
+  <ytd-masthead>
+    <form id="search-form" action="/results"><input id="search-input" name="search_query" aria-label="Search"><button id="search-button">Search</button></form>
+  </ytd-masthead>
+  <ytd-mini-guide-renderer>
+    <ytd-mini-guide-entry-renderer id="mini-home"><a href="/">Home</a></ytd-mini-guide-entry-renderer>
+    <ytd-mini-guide-entry-renderer id="mini-shorts"><a href="/shorts/">Shorts</a></ytd-mini-guide-entry-renderer>
+    <ytd-mini-guide-entry-renderer id="mini-subs"><a href="/feed/subscriptions">Subscriptions</a></ytd-mini-guide-entry-renderer>
+  </ytd-mini-guide-renderer>
+  <ytd-guide-renderer>
+    <ytd-guide-entry-renderer id="guide-home"><a id="endpoint" href="/">Home</a></ytd-guide-entry-renderer>
+    <ytd-guide-entry-renderer id="guide-shorts"><a id="endpoint" href="/shorts/">Shorts</a></ytd-guide-entry-renderer>
+  </ytd-guide-renderer>
+  <ytd-browse page-subtype="home" id="home-browse">
+    <ytd-rich-grid-renderer id="home-grid">
+      <ytd-rich-item-renderer>
+        <yt-lockup-view-model>
+          <a class="ytLockupViewModelContentImage" href="/watch?v=home1"><yt-thumbnail-view-model><div class="ytThumbnailViewModelImage"><img src="https://i.ytimg.com/vi/home1/hqdefault.jpg" alt=""></div><div class="duration">10:01</div></yt-thumbnail-view-model></a>
+          <h3><a class="title" href="/watch?v=home1">Home video one</a></h3>
+        </yt-lockup-view-model>
+      </ytd-rich-item-renderer>
+      <ytd-rich-item-renderer>
+        <yt-lockup-view-model>
+          <a class="ytLockupViewModelContentImage" href="/watch?v=home2"><yt-thumbnail-view-model><div class="ytThumbnailViewModelImage"><img src="https://i.ytimg.com/vi_webp/home2/hqdefault.webp" alt=""></div></yt-thumbnail-view-model></a>
+          <h3><a class="title" href="/watch?v=home2">Home video two</a></h3>
+        </yt-lockup-view-model>
+      </ytd-rich-item-renderer>
+      <ytd-rich-section-renderer id="home-shorts-section">
+        <ytd-rich-shelf-renderer is-shorts>
+          <ytm-shorts-lockup-view-model-v2><ytm-shorts-lockup-view-model><a href="/shorts/homeShort1"><img src="https://i.ytimg.com/vi/homeShort1/oar2.jpg" alt=""></a></ytm-shorts-lockup-view-model></ytm-shorts-lockup-view-model-v2>
+        </ytd-rich-shelf-renderer>
+      </ytd-rich-section-renderer>
+    </ytd-rich-grid-renderer>
+    <div id="video-preview"><ytd-video-preview id="hover-preview">preview</ytd-video-preview></div>
+  </ytd-browse>
+</ytd-app>
+</body></html>

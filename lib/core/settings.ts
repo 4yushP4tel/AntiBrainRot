@@ -118,3 +118,17 @@ function deepFreeze<T>(value: T): T {
   }
   return value;
 }
+
+/** `chrome.storage.local` key that holds the user's `Settings` (written only by the background). */
+export const SETTINGS_STORAGE_KEY = 'settings';
+
+/**
+ * Hide settings from a stored (untrusted) settings value. Fails closed per key: a setting is off only
+ * when it is exactly `false`; anything missing or malformed means "hidden".
+ */
+export function readHideSettings(stored: unknown): HideSettings {
+  const hide = isObject(stored) && isObject(stored.hide) ? stored.hide : {};
+  const out = { ...DEFAULT_SETTINGS.hide };
+  for (const key of HIDE_KEYS) out[key] = hide[key] !== false;
+  return out;
+}

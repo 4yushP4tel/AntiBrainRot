@@ -1,1 +1,102 @@
-/* AntiBrainRot hide rules. Filled in by Step 3 (selectors documented in docs/SELECTORS.md). */
+/*
+ * AntiBrainRot hide rules — injected by the manifest at document_start.
+ *
+ * FAIL CLOSED: every rule applies unless the content script added the matching opt-out token to
+ * <html data-abr-off="…"> (tokens: thumbs, shorts, home, related). The content script only ever ADDS
+ * tokens for settings the user switched off, so if it fails to run everything stays hidden.
+ * Selectors and where they were verified: docs/SELECTORS.md. Never select on localized text.
+ */
+
+/* ===== thumbs: video thumbnails (layout kept, titles/durations stay, links stay clickable) ===== */
+
+/* Thumbnail images (i.ytimg.com and i1–i9.ytimg.com: /vi/, /vi_webp/, /an_webp/ animated previews).
+   Avatars (yt3.ggpht.com) do not match. */
+html:not([data-abr-off~='thumbs']) img[src*='ytimg.com/vi'],
+html:not([data-abr-off~='thumbs']) img[src*='ytimg.com/an_webp'],
+html:not([data-abr-off~='thumbs']) img[srcset*='ytimg.com/vi'] {
+  visibility: hidden !important;
+}
+
+/* Thumbnails painted as inline background images (player poster, end-screen / video-wall stills). */
+html:not([data-abr-off~='thumbs']) [style*='ytimg.com/vi'],
+html:not([data-abr-off~='thumbs']) [style*='ytimg.com/an_webp'],
+html:not([data-abr-off~='thumbs']) .ytp-cued-thumbnail-overlay-image,
+html:not([data-abr-off~='thumbs']) .ytp-videowall-still-image,
+html:not([data-abr-off~='thumbs']) .ytp-modern-videowall-still-image {
+  background-image: none !important;
+}
+
+/* Thumbnail boxes: neutral placeholder instead of the picture. */
+html:not([data-abr-off~='thumbs']) yt-thumbnail-view-model,
+html:not([data-abr-off~='thumbs']) ytd-thumbnail,
+html:not([data-abr-off~='thumbs']) ytd-playlist-thumbnail,
+html:not([data-abr-off~='thumbs']) yt-collection-thumbnail-view-model {
+  background-color: rgba(128, 128, 128, 0.18) !important;
+  background-image: none !important;
+  border-radius: 8px;
+}
+
+/* Hover previews (inline playback / animated thumbnails). */
+html:not([data-abr-off~='thumbs']) #video-preview,
+html:not([data-abr-off~='thumbs']) ytd-video-preview,
+html:not([data-abr-off~='thumbs']) ytd-moving-thumbnail-renderer {
+  display: none !important;
+}
+
+/* ===== shorts: Shorts shelves, items, nav entries and the Shorts player ===== */
+
+/* Shelves (home rich shelf, legacy reel shelf, new grid shelf in search/channel/watch). */
+html:not([data-abr-off~='shorts']) ytd-reel-shelf-renderer,
+html:not([data-abr-off~='shorts']) ytd-rich-shelf-renderer[is-shorts],
+html:not([data-abr-off~='shorts']) ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts]),
+html:not([data-abr-off~='shorts']) ytd-rich-section-renderer:has(ytm-shorts-lockup-view-model),
+html:not([data-abr-off~='shorts']) ytd-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2),
+html:not([data-abr-off~='shorts']) grid-shelf-view-model:has(ytm-shorts-lockup-view-model),
+html:not([data-abr-off~='shorts']) grid-shelf-view-model:has(ytm-shorts-lockup-view-model-v2),
+html:not([data-abr-off~='shorts']) ytm-reel-shelf-renderer,
+/* Single Shorts items and lockups anywhere. */
+html:not([data-abr-off~='shorts']) ytm-shorts-lockup-view-model-v2,
+html:not([data-abr-off~='shorts']) ytm-shorts-lockup-view-model,
+html:not([data-abr-off~='shorts']) ytd-rich-item-renderer:has(a[href^='/shorts/']),
+html:not([data-abr-off~='shorts']) ytd-video-renderer:has(a#thumbnail[href^='/shorts/']),
+html:not([data-abr-off~='shorts']) ytd-grid-video-renderer:has(a#thumbnail[href^='/shorts/']),
+html:not([data-abr-off~='shorts']) yt-lockup-view-model:has(a[href^='/shorts/']),
+/* Navigation entries (full guide, mini guide, mobile pivot bar). */
+html:not([data-abr-off~='shorts']) ytd-guide-entry-renderer:has(a[href^='/shorts']),
+html:not([data-abr-off~='shorts']) ytd-mini-guide-entry-renderer:has(a[href^='/shorts']),
+html:not([data-abr-off~='shorts']) ytm-pivot-bar-item-renderer:has(a[href^='/shorts']),
+/* The Shorts player (normally never shown: /shorts/<id> is redirected to /watch?v=<id>). */
+html:not([data-abr-off~='shorts']) ytd-shorts,
+html:not([data-abr-off~='shorts']) ytd-reel-video-renderer {
+  display: none !important;
+}
+
+/* ===== home: the home feed, replaced by an empty state (search keeps working) ===== */
+
+html:not([data-abr-off~='home']) ytd-browse[page-subtype='home'] ytd-rich-grid-renderer {
+  display: none !important;
+}
+
+html:not([data-abr-off~='home']) ytd-browse[page-subtype='home']:not([hidden])::before {
+  content: 'Home feed hidden by AntiBrainRot \2014  use search';
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 96px 24px;
+  text-align: center;
+  font: 500 18px/1.4 Roboto, Arial, sans-serif;
+  color: var(--yt-spec-text-secondary, #606060);
+}
+
+/* ===== related: watch-page sidebar / related videos, end screens ===== */
+
+html:not([data-abr-off~='related']) ytd-watch-flexy #related,
+html:not([data-abr-off~='related']) ytd-watch-next-secondary-results-renderer,
+/* Player: end-of-video grid, end-screen cards, autoplay "up next" overlay. */
+html:not([data-abr-off~='related']) .ytp-endscreen-content,
+html:not([data-abr-off~='related']) .ytp-fullscreen-grid,
+html:not([data-abr-off~='related']) .ytp-fullscreen-grid-stills-container,
+html:not([data-abr-off~='related']) .ytp-ce-element,
+html:not([data-abr-off~='related']) .ytp-autonav-endscreen-upnext-container {
+  display: none !important;
+}

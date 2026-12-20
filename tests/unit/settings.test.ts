@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, defaultSettings, sanitizeSettings } from '@/lib/core/settings';
+import {
+  DEFAULT_SETTINGS,
+  defaultSettings,
+  readHideSettings,
+  sanitizeSettings,
+  SETTINGS_STORAGE_KEY,
+} from '@/lib/core/settings';
 import type { SanitizeResult } from '@/lib/core/settings';
 import { deepFreeze, M, S } from './helpers/core';
 
@@ -172,5 +178,26 @@ describe('sanitizeSettings', () => {
     expect(
       errs(sanitizeSettings({ limits: { dailyLimitMs: -1, sessionLimitMs: Number.NaN }, hide: { related: 0 } }, 'production')),
     ).toHaveLength(3);
+  });
+});
+
+describe('readHideSettings (fail closed)', () => {
+  const ALL_ON = { thumbnails: true, shorts: true, homeFeed: true, related: true };
+
+  it.each([undefined, null, 'x', 42, [], {}, { hide: null }, { hide: 'off' }, { hide: [] }])(
+    'hides everything for %j',
+    (stored) => {
+      expect(readHideSettings(stored)).toEqual(ALL_ON);
+    },
+  );
+
+  it('switches a setting off only for an explicit false', () => {
+    expect(
+      readHideSettings({ hide: { thumbnails: false, shorts: 0, homeFeed: 'false', related: false, extra: false } }),
+    ).toEqual({ thumbnails: false, shorts: true, homeFeed: true, related: false });
+  });
+
+  it('uses the "settings" storage key', () => {
+    expect(SETTINGS_STORAGE_KEY).toBe('settings');
   });
 });

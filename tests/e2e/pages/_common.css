@@ -1,0 +1,9 @@
+/* Fixture-only styles: custom elements are undefined here, so make them blocks with real sizes. */
+:not(:defined) { display: block; }
+body { margin: 0; font: 14px/1.4 Arial, sans-serif; }
+a { display: block; }
+yt-thumbnail-view-model, ytd-thumbnail, ytd-playlist-thumbnail { position: relative; width: 320px; aspect-ratio: 16 / 9; }
+yt-thumbnail-view-model img, ytd-thumbnail img, ytd-playlist-thumbnail img { width: 100%; height: 100%; }
+.html5-video-player { position: relative; width: 640px; height: 360px; background: #000; }
+.ytp-cued-thumbnail-overlay-image, .ytp-modern-videowall-still-image { width: 160px; height: 90px; background-size: cover; }
+.duration { position: absolute; right: 4px; bottom: 4px; background: #000; color: #fff; }
