@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# WXT build output and generated files
+.output/
+.wxt/
+web-ext-artifacts/
+
+# Browser profiles used for dev/testing
+.profiles/
+
+# Test output
+test-results/
+playwright-report/
+blob-report/
+coverage/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# OS / logs
+.DS_Store
+*.log
