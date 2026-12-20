@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- AntiBrainRot icon: a simple brain. Source for public/icon/*.png (rendered by scripts/render-icons.mjs). -->
+  <defs>
+    <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFB3CF"/>
+      <stop offset="1" stop-color="#F48FB1"/>
+    </linearGradient>
+  </defs>
+  <g id="lobes-outline" fill="#8E1B4C" stroke="#8E1B4C" stroke-width="10">
+    <circle cx="42" cy="42" r="22"/>
+    <circle cx="64" cy="33" r="21"/>
+    <circle cx="86" cy="42" r="22"/>
+    <circle cx="30" cy="66" r="20"/>
+    <circle cx="98" cy="66" r="20"/>
+    <circle cx="44" cy="88" r="21"/>
+    <circle cx="84" cy="88" r="21"/>
+    <circle cx="64" cy="66" r="28"/>
+  </g>
+  <g id="lobes-fill" fill="url(#fill)">
+    <circle cx="42" cy="42" r="22"/>
+    <circle cx="64" cy="33" r="21"/>
+    <circle cx="86" cy="42" r="22"/>
+    <circle cx="30" cy="66" r="20"/>
+    <circle cx="98" cy="66" r="20"/>
+    <circle cx="44" cy="88" r="21"/>
+    <circle cx="84" cy="88" r="21"/>
+    <circle cx="64" cy="66" r="28"/>
+  </g>
+  <g id="folds" fill="none" stroke="#8E1B4C" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M64 16 C58 34 70 48 64 62 C58 76 70 92 64 108"/>
+    <path d="M30 50 C38 46 44 52 50 46"/>
+    <path d="M20 70 C30 74 36 66 44 70"/>
+    <path d="M34 92 C42 86 48 94 54 88"/>
+    <path d="M78 46 C84 52 92 46 98 50"/>
+    <path d="M84 70 C92 66 98 74 108 70"/>
+    <path d="M74 88 C80 94 86 86 94 92"/>
+  </g>
+</svg>

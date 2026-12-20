@@ -26,7 +26,8 @@
     "e2e:live": "npm run build:e2e && ABR_LIVE=1 playwright test --grep @live --pass-with-no-tests",
     "check:prod": "npm run build && node scripts/check-prod-bundle.mjs",
     "check": "npm run typecheck && npm run lint && npm run test && npm run check:prod",
-    "verify": "npm run check && npm run e2e"
+    "verify": "npm run check && npm run e2e",
+    "icons": "node scripts/render-icons.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
