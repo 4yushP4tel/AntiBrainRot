@@ -66,7 +66,7 @@ Defaults stay as chosen; the settings page makes it easy to set e.g. session 30 
 ## File tree (key files)
 ```
 README.md  package.json  tsconfig.json  wxt.config.ts  vitest.config.ts  playwright.config.ts  eslint.config.js  .gitignore  .nvmrc
-docs/ main.md  architecture.html  PLAN.md  RUNNING.md  TESTING.md  DEPLOYMENT.md  SELECTORS.md  PRIVACY.md
+docs/ main.md  architecture.html  PLAN.md  HOW_TO.md  TESTING.md  SELECTORS.md  PRIVACY.md
 types/ settings.ts  state.ts  messages.ts  content.ts  global.d.ts
 lib/core/ accounting.ts evaluate.ts warnings.ts time.ts settings.ts constants.ts
 lib/background/ store.ts clock.ts blocking.ts alarms.ts notify.ts router.ts dev.ts
@@ -84,9 +84,11 @@ tests/unit/*.test.ts   tests/e2e/{fixtures.ts, helpers/sw.ts, pages/*.html, *.sp
   the session/daily state machine, blocking flow, why WXT/TypeScript/Vitest/Playwright, folder layout.
 - **`docs/architecture.html`**: self-contained custom HTML/SVG page (no external deps, light/dark) with three diagrams:
   (1) components + message arrows, (2) limit state machine, (3) block-sequence timeline. Checked in real Chrome via Claude in Chrome.
-- `docs/PLAN.md` (this plan + milestone status table + probe results + risks), `RUNNING.md`, `TESTING.md`,
-  `DEPLOYMENT.md` (Web Store: $5 account, listing assets, single-purpose + permission justifications, privacy policy,
-  `npm run zip`, optional `wxt submit`; alternative GitHub Release zip + Load unpacked), `SELECTORS.md`, `PRIVACY.md`; short README linking to docs.
+- `docs/PLAN.md` (this plan + milestone status table + probe results + risks), `TESTING.md`, `SELECTORS.md`, `PRIVACY.md`; short README linking to docs.
+- **`docs/HOW_TO.md`** (running locally + deployment; written 2026-12-20): replaces the separately planned `RUNNING.md` and
+  `DEPLOYMENT.md`. Covers prerequisites, the three ways to run locally, checks, `npm run zip`, Chrome Web Store
+  ($5 account, listing assets, single-purpose + permission justifications, privacy policy, optional `wxt submit`) and
+  GitHub Release zip + Load unpacked. `TESTING.md` and `PRIVACY.md` are still planned (Step 7).
 
 ## Running locally
 | Command | What it does |
@@ -111,7 +113,7 @@ When green: `git add -A && git commit -m "<single line>" && git push`, no body, 
 | 4 | Background: store+queue, clock, router, heartbeat content script, alarms, status push, dev hooks/bridge | Frontend Developer | store/router unit + accounting e2e pass |
 | 5 | Warnings + blocking (DNR, tab redirect, onUpdated guard, blocked page, unblock) | Frontend Developer | warnings/blocking/unblock e2e pass; real-Chrome: with 60 s session / 120 s daily / 30 s cooldown see toast → block in all tabs → unblock after cooldown → daily block |
 | 6 | Options page (limits, toggles, immediate effect, dev panel) + popup (status only) | Frontend Developer | settings/popup e2e pass; options UI checked in real Chrome |
-| 7 | Scripts (`run-local.sh`, `dev-real-chrome.sh`, `launch-chromium.mjs`, `check-prod-bundle.mjs`), CI workflow, RUNNING/TESTING/DEPLOYMENT/PRIVACY docs, README | DevOps Automator | `npm run start` works from a clean clone; `npm run zip` works |
+| 7 | Scripts (`run-local.sh`, `dev-real-chrome.sh`, `launch-chromium.mjs`, `check-prod-bundle.mjs`), CI workflow, TESTING/PRIVACY docs, update HOW_TO, README | DevOps Automator | `npm run start` works from a clean clone; `npm run zip` works |
 | 8 | `docs/main.md` + `docs/architecture.html`, matched to the real code | Frontend Developer (HTML), main session (review) | page renders correctly in Chrome; content matches code |
 | 9 | Hardening: whole-repo bypass audit + fixes; final real-Chrome acceptance on the prod build | Code Reviewer, Frontend Developer, main session | no high/medium findings; `npm run verify` green; user signs off |
 
@@ -135,7 +137,7 @@ setting the system clock forward (no trusted time source; clock set back and tim
 | 4 | Background store/clock/router, heartbeat, alarms, dev hooks | Not started |
 | 5 | Warnings + blocking | Not started |
 | 6 | Options page + popup | Not started |
-| 7 | Scripts, CI, RUNNING/TESTING/DEPLOYMENT/PRIVACY docs, README | Not started (minimal `start`/`launch`/`dev:real` scripts exist from Step 1) |
+| 7 | Scripts, CI, TESTING/PRIVACY docs, README | Not started (minimal `start`/`launch`/`dev:real` scripts exist from Step 1; `docs/HOW_TO.md` written early, replaces RUNNING/DEPLOYMENT) |
 | 8 | `docs/main.md` + `docs/architecture.html` | Not started |
 | 9 | Hardening + final acceptance | Not started |
 
