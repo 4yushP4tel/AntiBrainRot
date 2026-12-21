@@ -14,6 +14,8 @@ export interface HeartbeatRequest {
 export interface HeartbeatResponse {
   status: StatusSnapshot;
   config: ContentConfig;
+  /** Ordering stamp of this answer (same sequence as pushes), so a late reply never overrides a newer push. */
+  stamp: PushStamp;
   /** Time until the effective limit is reached if this tab keeps watching; null when blocked/not counting. */
   msUntilLimit: number | null;
 }
@@ -77,11 +79,31 @@ export type _ResponseMapIsComplete = _Assert<_Exact<keyof ResponseMap, RequestTy
 
 // ---- Pushes (background → content/pages) ----
 
-export type BackgroundPush =
+/**
+ * Orders pushes and heartbeat replies. `epoch` is random per service-worker start, `seq` grows with every
+ * evaluation of that worker. Receivers drop anything older than what they already applied (same epoch,
+ * lower seq); a new epoch (restarted worker) is always newer.
+ */
+export interface PushStamp {
+  epoch: string;
+  seq: number;
+}
+
+export type BackgroundPush = (
   | { type: 'status'; status: StatusSnapshot }
   | { type: 'warning'; event: WarningEvent }
   | { type: 'block'; block: BlockInfo }
-  | { type: 'config'; config: ContentConfig };
+  | { type: 'config'; config: ContentConfig }
+) & { stamp: PushStamp };
+
+/** Background → tab liveness check (an orphaned content script cannot answer; see lib/background/tabs.ts). */
+export interface TabPing {
+  type: 'abr-ping';
+}
+
+export interface TabPong {
+  ok: true;
+}
 
 // ---- Dev bridge (non-production builds only) ----
 

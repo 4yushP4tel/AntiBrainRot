@@ -1,16 +1,24 @@
-// Background → content scripts / extension pages pushes. Fire-and-forget: a tab without our content
-// script (or no open extension page) simply rejects, which is expected and ignored.
+// Background → content scripts / extension pages pushes. A tab without our content script (or no open
+// extension page) simply rejects, which is expected and ignored.
+//
+// Pushes go through one promise queue (each push is fully sent before the next starts) and carry a
+// `PushStamp`, so receivers can also drop anything older than what they already applied.
 //
 // `tabs.query({ url })` works without the `tabs` permission for URLs the extension has host
 // permissions for (verified in tests/e2e/accounting.spec.ts), so no extra permission is needed.
 import { browser } from 'wxt/browser';
-import type { BackgroundPush } from '@/types/messages';
-import type { StatusSnapshot } from '@/types/state';
+import type { BackgroundPush, TabPing } from '@/types/messages';
 import { YOUTUBE_TAB_PATTERNS } from '@/lib/shared/urls';
 
+export interface TabInfo {
+  id?: number;
+  status?: string;
+  discarded?: boolean;
+}
+
 export interface NotifyApi {
-  queryTabs(urlPatterns: string[]): Promise<{ id?: number }[]>;
-  sendToTab(tabId: number, message: BackgroundPush): Promise<unknown>;
+  queryTabs(urlPatterns: string[]): Promise<TabInfo[]>;
+  sendToTab(tabId: number, message: BackgroundPush | TabPing): Promise<unknown>;
   /** runtime.sendMessage: reaches open extension pages (popup, options, blocked page). */
   sendToPages(message: BackgroundPush): Promise<unknown>;
 }
@@ -21,15 +29,19 @@ export const chromeNotifyApi: NotifyApi = {
   sendToPages: (message) => browser.runtime.sendMessage(message),
 };
 
-/** Sends `push` to every YouTube tab. Resolves with the number of tabs that accepted it. */
-export async function pushToYouTubeTabs(push: BackgroundPush, api: NotifyApi = chromeNotifyApi): Promise<number> {
-  let tabs: { id?: number }[];
+/** Every YouTube tab (empty when the query fails). */
+export async function youTubeTabs(api: Pick<NotifyApi, 'queryTabs'> = chromeNotifyApi): Promise<TabInfo[]> {
   try {
-    tabs = await api.queryTabs([...YOUTUBE_TAB_PATTERNS]);
+    return await api.queryTabs([...YOUTUBE_TAB_PATTERNS]);
   } catch (error) {
     console.warn('[abr] tabs.query failed', error);
-    return 0;
+    return [];
   }
+}
+
+/** Sends `push` to every YouTube tab. Resolves with the number of tabs that accepted it. */
+export async function pushToYouTubeTabs(push: BackgroundPush, api: NotifyApi = chromeNotifyApi): Promise<number> {
+  const tabs = await youTubeTabs(api);
   const results = await Promise.allSettled(
     tabs.filter((t) => typeof t.id === 'number').map((t) => api.sendToTab(t.id as number, push)),
   );
@@ -46,8 +58,21 @@ export async function pushToPages(push: BackgroundPush, api: NotifyApi = chromeN
   }
 }
 
-/** Pushes the status to YouTube tabs and extension pages. */
-export async function broadcastStatus(status: StatusSnapshot, api: NotifyApi = chromeNotifyApi): Promise<void> {
-  const push: BackgroundPush = { type: 'status', status };
-  await Promise.all([pushToYouTubeTabs(push, api), pushToPages(push, api)]);
+export interface PushQueue {
+  toTabs(push: BackgroundPush): Promise<number>;
+  toPages(push: BackgroundPush): Promise<boolean>;
+}
+
+/** Sends pushes strictly in the order they were queued (tabs and pages share one queue). */
+export function createPushQueue(api: NotifyApi = chromeNotifyApi): PushQueue {
+  let queue: Promise<unknown> = Promise.resolve();
+  const enqueue = <T>(task: () => Promise<T>, fallback: T): Promise<T> => {
+    const run = queue.then(task).catch(() => fallback);
+    queue = run;
+    return run;
+  };
+  return {
+    toTabs: (push) => enqueue(() => pushToYouTubeTabs(push, api), 0),
+    toPages: (push) => enqueue(() => pushToPages(push, api), false),
+  };
 }

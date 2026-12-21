@@ -23,7 +23,7 @@ function setup() {
     pushToTabs: async () => 0,
     pushToPages: async () => true,
   });
-  const deps: DevDeps = { controller, store, flavor: 'e2e', wakeAlarmAt: async () => 123, reload: vi.fn(), wall };
+  const deps: DevDeps = { controller, store, flavor: 'e2e', wakeAlarmAt: async () => 123, reload: vi.fn(), reviveTabs: vi.fn(async () => [7]), wall };
   return { deps, handle: createDevHandler(deps), hook: createTestHook(deps), store };
 }
 
@@ -96,6 +96,11 @@ describe('dev commands', () => {
     vi.advanceTimersByTime(200);
     expect(deps.reload).toHaveBeenCalledOnce();
     vi.useRealTimers();
+  });
+
+  it('reviveTabs delegates to the tab check', async () => {
+    const { hook } = setup();
+    expect(await hook.reviveTabs()).toEqual([7]);
   });
 
   it('rejects unknown dev commands', async () => {

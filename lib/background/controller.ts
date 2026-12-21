@@ -2,12 +2,12 @@
 // inside the store's queue: load (sanitized) → optional update → evaluate → write → DNR rules → wake alarm
 // → pushes. Browser APIs are injected so this is unit-testable.
 import type { ContentConfig, HeartbeatReason } from '@/types/content';
-import type { BackgroundPush, HeartbeatResponse, SaveSettingsResponse } from '@/types/messages';
+import type { BackgroundPush, HeartbeatResponse, PushStamp, SaveSettingsResponse } from '@/types/messages';
 import type { BuildFlavor, Settings } from '@/types/settings';
 import type { EvaluateResult, StatusSnapshot, UsageState } from '@/types/state';
 import { applyHeartbeat, applyTabGone } from '@/lib/core/accounting';
 import { timingFor } from '@/lib/core/constants';
-import { applySettingsChange, evaluate, msUntilLimit } from '@/lib/core/evaluate';
+import { applySettingsChange, computeStatus, evaluate, msUntilLimit } from '@/lib/core/evaluate';
 import { sanitizeSettings } from '@/lib/core/settings';
 import type { RuleInputs } from './blocking';
 import { now as clockNow, toRealTime } from './clock';
@@ -22,6 +22,9 @@ export interface StateUpdate {
 
 export type Update = (snapshot: StoreSnapshot) => StateUpdate;
 
+/** An evaluation plus its ordering stamp (shared by the pushes it caused). */
+export type Evaluation = EvaluateResult & { stamp: PushStamp };
+
 export interface ControllerDeps {
   store: Store;
   flavor: BuildFlavor;
@@ -30,19 +33,26 @@ export interface ControllerDeps {
   syncRules(inputs: RuleInputs): Promise<unknown>;
   /** Schedules the wake alarm at a REAL wall-clock time. */
   scheduleWake(whenReal: number): Promise<unknown>;
-  /** Push to every YouTube tab (fire and forget). */
+  /** Push to every YouTube tab (fire and forget; must keep call order, see `createPushQueue`). */
   pushToTabs(push: BackgroundPush): Promise<unknown>;
-  /** Push to open extension pages (fire and forget). */
+  /** Push to open extension pages (fire and forget; same queue as `pushToTabs`). */
   pushToPages(push: BackgroundPush): Promise<unknown>;
   /** Wall clock (tests). */
   wall?: () => number;
+  /** Stamp epoch of this worker (tests); random by default. */
+  epoch?: string;
 }
 
 export interface Controller {
   /** Evaluates (after applying `update`, if any) and applies the result. `trigger` names the cause (debugging). */
-  evaluateAndApply(trigger: string, update?: Update): Promise<EvaluateResult>;
+  evaluateAndApply(trigger: string, update?: Update): Promise<Evaluation>;
   heartbeat(tabId: number, visible: boolean, reason: HeartbeatReason): Promise<HeartbeatResponse>;
-  tabGone(tabId: number): Promise<EvaluateResult>;
+  tabGone(tabId: number): Promise<Evaluation>;
+  /**
+   * Read-only status (no write, no DNR/alarm work), for frequent polling. Falls back to a full
+   * evaluation when the result differs from what was last applied (e.g. a late alarm), so a stale block
+   * is lifted lazily.
+   */
   getStatus(): Promise<StatusSnapshot>;
   getContentConfig(): Promise<ContentConfig>;
   saveSettings(settings: unknown): Promise<SaveSettingsResponse>;
@@ -59,6 +69,8 @@ export function createController(deps: ControllerDeps): Controller {
   // Last pushed values in this worker's life (a restarted worker pushes once more: harmless).
   let lastStatusKey: string | null = null;
   let lastConfigKey: string | null = null;
+  const epoch = deps.epoch ?? Math.random().toString(36).slice(2);
+  let seq = 0;
 
   const contentConfig = (settings: Settings): ContentConfig => ({
     hide: { ...settings.hide },
@@ -70,8 +82,8 @@ export function createController(deps: ControllerDeps): Controller {
   const quietly = (what: string, p: Promise<unknown>): Promise<unknown> =>
     p.catch((error: unknown) => console.error(`[abr] ${what} failed`, error));
 
-  async function applyEffects(result: EvaluateResult, settings: Settings, offsetMs: number): Promise<void> {
-    const { status } = result;
+  async function applyEffects(result: Evaluation, settings: Settings, offsetMs: number): Promise<void> {
+    const { status, stamp } = result;
     await quietly('DNR sync', deps.syncRules({ blocked: status.phase === 'blocked', hideShorts: settings.hide.shorts }));
     await quietly('wake alarm', deps.scheduleWake(toRealTime(result.nextWakeAt, offsetMs, flavor)));
 
@@ -79,26 +91,26 @@ export function createController(deps: ControllerDeps): Controller {
     const configKey = JSON.stringify(config);
     if (configKey !== lastConfigKey) {
       lastConfigKey = configKey;
-      void quietly('config push', deps.pushToTabs({ type: 'config', config }));
+      void quietly('config push', deps.pushToTabs({ type: 'config', config, stamp }));
     }
     const key = statusKey(status);
     if (key !== lastStatusKey) {
       lastStatusKey = key;
-      void quietly('status push', deps.pushToTabs({ type: 'status', status }));
-      void quietly('status push (pages)', deps.pushToPages({ type: 'status', status }));
+      void quietly('status push', deps.pushToTabs({ type: 'status', status, stamp }));
+      void quietly('status push (pages)', deps.pushToPages({ type: 'status', status, stamp }));
     }
     // Step 5 shows these (toast / notification); the ledger already recorded them as fired.
-    for (const event of result.warnings) void quietly('warning push', deps.pushToTabs({ type: 'warning', event }));
+    for (const event of result.warnings) void quietly('warning push', deps.pushToTabs({ type: 'warning', event, stamp }));
   }
 
-  function evaluateAndApply(_trigger: string, update?: Update): Promise<EvaluateResult> {
+  function evaluateAndApply(_trigger: string, update?: Update): Promise<Evaluation> {
     return store.mutate(async (snapshot) => {
       const changes = update ? update(snapshot) : {};
       const settings = changes.settings ?? snapshot.settings;
       const usage = changes.usage ?? snapshot.usage;
       const offsetMs = changes.devClockOffsetMs ?? snapshot.devClockOffsetMs;
       const t = offsetMs === snapshot.devClockOffsetMs ? snapshot.now : clockNow(offsetMs, flavor, wall);
-      const result = evaluate(usage, settings, flavor, t);
+      const result: Evaluation = { ...evaluate(usage, settings, flavor, t), stamp: { epoch, seq: ++seq } };
       return {
         settings: changes.settings,
         usage: result.state,
@@ -117,6 +129,7 @@ export function createController(deps: ControllerDeps): Controller {
       status: result.status,
       config: contentConfig(result.status.settings),
       msUntilLimit: visible ? msUntilLimit(result.status) : null,
+      stamp: result.stamp,
     };
   }
 
@@ -124,6 +137,9 @@ export function createController(deps: ControllerDeps): Controller {
     evaluateAndApply('tab-removed', (s) => ({ usage: applyTabGone(s.usage, tabId, s.now, s.settings, flavor) }));
 
   async function getStatus(): Promise<StatusSnapshot> {
+    const s = await store.read();
+    const status = computeStatus(s.usage, s.settings, flavor, s.now);
+    if (statusKey(status) === lastStatusKey) return status;
     return (await evaluateAndApply('getStatus')).status;
   }
 

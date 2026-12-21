@@ -1,9 +1,15 @@
 // Heartbeats from a YouTube tab to the background. The background counts time only between beats of a
-// VISIBLE tab (see lib/core/accounting.ts), so this module beats:
-// - at start, and every `heartbeatMs` while `document.visibilityState === 'visible'`;
-// - on visibilitychange / pageshow, and on pagehide (as not visible: the page is going away);
-// - once more exactly when the limit is due (`msUntilLimit` from the last reply, reason 'timer'), so a
-//   limit lands on time instead of up to one interval late.
+// WATCHED tab (see lib/core/accounting.ts). "Watched" = the page is visible, or one of its videos plays
+// in Picture-in-Picture (PiP counts as YouTube use).
+//
+// Hardened against the page's own scripts (they share the DOM with this content script):
+// - A tick runs ALWAYS (every `heartbeatMs`), reads the REAL state (`document.visibilityState` and PiP in
+//   this isolated world, which page scripts cannot redefine) and beats while watched, plus one "not
+//   watched" beat when that changes. Events only make beats happen sooner; no event can stop the tick.
+// - Event listeners ignore untrusted (script-dispatched) events and are registered on `window` in the
+//   capture phase at document_start, so they run before any page listener could stop the event.
+// - One extra beat exactly when the limit is due (`msUntilLimit` from the last reply, reason 'timer'),
+//   so a limit lands on time instead of up to one interval late.
 // After an extension reload the old content script's context is invalidated: it stops quietly.
 import type { HeartbeatReason } from '@/types/content';
 import type { HeartbeatRequest, HeartbeatResponse } from '@/types/messages';
@@ -12,20 +18,56 @@ import { isContextInvalidated } from '@/lib/shared/messaging';
 /** Added to `msUntilLimit` so the timer beat lands just after the limit, not just before it. */
 export const LIMIT_TIMER_MARGIN_MS = 250;
 
-type Listener = () => void;
+type Listener = (event: Event) => void;
 interface EventTargetLike {
-  addEventListener(type: string, listener: Listener): void;
-  removeEventListener(type: string, listener: Listener): void;
+  addEventListener(type: string, listener: Listener, options?: AddEventListenerOptions | boolean): void;
+  removeEventListener(type: string, listener: Listener, options?: EventListenerOptions | boolean): void;
 }
 
+/** The document state `isWatched` reads. */
+export interface WatchDoc {
+  readonly visibilityState: DocumentVisibilityState;
+  readonly pictureInPictureElement?: Element | null;
+}
+
+/** The window state `isWatched` reads (Document Picture-in-Picture, Chrome 116+). */
+export interface WatchWin {
+  readonly documentPictureInPicture?: ({ readonly window: unknown } & Partial<EventTargetLike>) | null;
+}
+
+/** Whether the user is watching this page: visible, or a video / document in Picture-in-Picture. */
+export function isWatched(doc: WatchDoc, win: WatchWin = {}): boolean {
+  if (doc.visibilityState === 'visible') return true;
+  if (doc.pictureInPictureElement) return true;
+  return Boolean(win.documentPictureInPicture?.window);
+}
+
+/** Events that may change `isWatched` (all reach `window` in the capture phase). */
+export const WATCH_EVENTS = [
+  'visibilitychange',
+  'pageshow',
+  'pagehide',
+  'enterpictureinpicture',
+  'leavepictureinpicture',
+] as const;
+
+const REASONS: Readonly<Record<(typeof WATCH_EVENTS)[number], HeartbeatReason>> = {
+  visibilitychange: 'visibility',
+  pageshow: 'pageshow',
+  pagehide: 'pagehide',
+  enterpictureinpicture: 'visibility',
+  leavepictureinpicture: 'visibility',
+};
+
 export interface HeartbeatEnv {
-  doc: EventTargetLike & { readonly visibilityState: DocumentVisibilityState };
-  win: EventTargetLike & {
-    setTimeout(fn: () => void, ms: number): number;
-    clearTimeout(id: number | undefined): void;
-    setInterval(fn: () => void, ms: number): number;
-    clearInterval(id: number | undefined): void;
-  };
+  doc: WatchDoc;
+  win: EventTargetLike &
+    WatchWin & {
+      setTimeout(fn: () => void, ms: number): number;
+      clearTimeout(id: number | undefined): void;
+      setInterval(fn: () => void, ms: number): number;
+      clearInterval(id: number | undefined): void;
+    };
 }
 
 export interface HeartbeatOptions {
@@ -44,45 +86,45 @@ export interface Heartbeat {
   readonly stopped: boolean;
 }
 
+const CAPTURE = { capture: true } as const;
+
 export function startHeartbeat(options: HeartbeatOptions): Heartbeat {
   const { doc, win } = options.env ?? { doc: document, win: window as unknown as HeartbeatEnv['win'] };
   let intervalMs = options.heartbeatMs;
-  let interval: number | undefined;
+  let tick: number | undefined;
   let limitTimer: number | undefined;
   let stopped = false;
+  /** What the last beat told the background (null before the first beat). */
+  let lastSentWatched: boolean | null = null;
 
-  const isVisible = () => doc.visibilityState === 'visible';
+  const watched = () => isWatched(doc, win);
 
   const clearLimitTimer = () => {
     win.clearTimeout(limitTimer);
     limitTimer = undefined;
   };
-  const stopInterval = () => {
-    win.clearInterval(interval);
-    interval = undefined;
-  };
-  const startInterval = () => {
-    stopInterval();
-    interval = win.setInterval(() => void beat('interval'), intervalMs);
+  const startTick = () => {
+    win.clearInterval(tick);
+    tick = win.setInterval(onTick, intervalMs);
   };
 
-  function handle(response: HeartbeatResponse, visible: boolean): void {
+  function handle(response: HeartbeatResponse, sentWatched: boolean): void {
     const next = response.config?.heartbeatMs;
     if (typeof next === 'number' && next > 0 && next !== intervalMs) {
       intervalMs = next;
-      if (interval !== undefined) startInterval();
+      startTick();
     }
     clearLimitTimer();
     const ms = response.msUntilLimit;
-    if (visible && isVisible() && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) {
+    if (sentWatched && watched() && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) {
       limitTimer = win.setTimeout(() => void beat('timer'), ms + LIMIT_TIMER_MARGIN_MS);
     }
     options.onResponse?.(response);
   }
 
-  async function beat(reason: HeartbeatReason): Promise<void> {
+  async function send(reason: HeartbeatReason, visible: boolean): Promise<void> {
     if (stopped) return;
-    const visible = reason !== 'pagehide' && isVisible();
+    lastSentWatched = visible;
     try {
       const response = await options.send({ type: 'heartbeat', visible, reason });
       if (!stopped) handle(response, visible);
@@ -91,42 +133,46 @@ export function startHeartbeat(options: HeartbeatOptions): Heartbeat {
         stop();
         options.onInvalidated?.();
       }
-      // Anything else (e.g. the worker is restarting): the next beat retries.
+      // Anything else (worker restarting, request rejected): the next tick retries.
     }
   }
 
-  const onVisibility = () => {
-    if (isVisible()) startInterval();
-    else {
-      stopInterval();
-      clearLimitTimer();
-    }
-    void beat('visibility');
+  /** Beats with the REAL current state (a 'pagehide' beat always reports "not watched"). */
+  const beat = (reason: HeartbeatReason): Promise<void> =>
+    send(reason, reason !== 'pagehide' && watched());
+
+  function onTick(): void {
+    const now = watched();
+    // Watched: beat every tick. Not watched: one beat to say so, then stay quiet.
+    if (now || lastSentWatched !== false) void send('interval', now);
+  }
+
+  const onEvent: Listener = (event) => {
+    if (!event.isTrusted) return; // page scripts can dispatch look-alike events
+    const type = event.type as (typeof WATCH_EVENTS)[number];
+    if (type === 'pagehide' || !watched()) clearLimitTimer();
+    void beat(REASONS[type]);
   };
-  const onPageShow = () => {
-    if (isVisible()) startInterval();
-    void beat('pageshow');
-  };
-  const onPageHide = () => {
-    stopInterval();
-    clearLimitTimer();
-    void beat('pagehide');
+
+  // Document Picture-in-Picture opening (its closing is picked up by the next tick).
+  const docPip = win.documentPictureInPicture;
+  const onDocPipEnter: Listener = (event) => {
+    if (event.isTrusted) void beat('visibility');
   };
 
   function stop(): void {
     if (stopped) return;
     stopped = true;
-    stopInterval();
+    win.clearInterval(tick);
+    tick = undefined;
     clearLimitTimer();
-    doc.removeEventListener('visibilitychange', onVisibility);
-    win.removeEventListener('pageshow', onPageShow);
-    win.removeEventListener('pagehide', onPageHide);
+    for (const type of WATCH_EVENTS) win.removeEventListener(type, onEvent, CAPTURE);
+    docPip?.removeEventListener?.('enter', onDocPipEnter);
   }
 
-  doc.addEventListener('visibilitychange', onVisibility);
-  win.addEventListener('pageshow', onPageShow);
-  win.addEventListener('pagehide', onPageHide);
-  if (isVisible()) startInterval();
+  for (const type of WATCH_EVENTS) win.addEventListener(type, onEvent, CAPTURE);
+  docPip?.addEventListener?.('enter', onDocPipEnter);
+  startTick();
   void beat('start');
 
   return {

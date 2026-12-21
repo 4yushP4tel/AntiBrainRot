@@ -2,6 +2,7 @@
 // ADDS opt-out tokens to `html[data-abr-off]` for settings the user switched off.
 import { browser } from 'wxt/browser';
 import type { ContentConfig } from '@/types/content';
+import type { PushStamp } from '@/types/messages';
 import type { HideSettings } from '@/types/settings';
 import { readHideSettings } from '@/lib/core/settings';
 import { isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
@@ -62,15 +63,18 @@ export interface PushEvents {
   removeListener(listener: PushListener): void;
 }
 
-/** Subscribes to `config` pushes from the background. Returns an unsubscribe function. */
+/**
+ * Subscribes to `config` pushes from the background. `cb` also gets the push's ordering stamp (see
+ * `createStampGate`). Returns an unsubscribe function.
+ */
 export function onHideSettingsChanged(
-  cb: (hide: HideSettings) => void,
+  cb: (hide: HideSettings, stamp: PushStamp) => void,
   events: PushEvents = browser.runtime.onMessage as unknown as PushEvents,
   extensionId: string = browser.runtime.id,
 ): () => void {
   const listener: PushListener = (message, sender) => {
     if (sender.id !== extensionId || !isBackgroundPush(message) || message.type !== 'config') return;
-    cb(readHideSettings(message.config));
+    cb(readHideSettings(message.config), message.stamp);
   };
   events.addListener(listener);
   return () => events.removeListener(listener);

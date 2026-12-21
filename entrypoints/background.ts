@@ -6,9 +6,10 @@ import { scheduleWake, WAKE_ALARM } from '@/lib/background/alarms';
 import { FLAVOR } from '@/lib/background/clock';
 import { createController } from '@/lib/background/controller';
 import { createDevHandler, createTestHook, type DevDeps } from '@/lib/background/dev';
-import { pushToPages, pushToYouTubeTabs } from '@/lib/background/notify';
+import { createPushQueue } from '@/lib/background/notify';
 import { createRouter, type DevHandler, type MessageSender } from '@/lib/background/router';
 import { createStore, restrictStorageToTrustedContexts } from '@/lib/background/store';
+import { reviveOrphanedTabs, reviveOrphanedTabsOnce } from '@/lib/background/tabs';
 
 const OPTIONS_PATH = '/options.html';
 
@@ -16,14 +17,15 @@ export default defineBackground({
   type: 'module',
   main() {
     const store = createStore({ flavor: FLAVOR });
+    const pushes = createPushQueue();
     const controller = createController({
       store,
       flavor: FLAVOR,
       blockedUrl: browser.runtime.getURL('/blocked.html'),
       syncRules,
       scheduleWake: (when) => scheduleWake(when),
-      pushToTabs: (push) => pushToYouTubeTabs(push),
-      pushToPages: (push) => pushToPages(push),
+      pushToTabs: (push) => pushes.toTabs(push),
+      pushToPages: (push) => pushes.toPages(push),
     });
 
     // Dev commands and the `__abrTest` hook exist only in non-production builds. The condition is a
@@ -36,6 +38,7 @@ export default defineBackground({
         flavor: FLAVOR,
         wakeAlarmAt: async () => (await browser.alarms.get(WAKE_ALARM))?.scheduledTime ?? null,
         reload: () => browser.runtime.reload(),
+        reviveTabs: () => reviveOrphanedTabs(),
       };
       dev = createDevHandler(devDeps);
       globalThis.__abrTest = createTestHook(devDeps, dev);
@@ -64,7 +67,17 @@ export default defineBackground({
     browser.alarms.onAlarm.addListener((alarm) => {
       if (alarm.name === WAKE_ALARM) evaluate('alarm');
     });
-    browser.runtime.onInstalled.addListener(() => evaluate('installed'));
+    // YouTube tabs left without a live content script (install/update/reload/re-enable) are reloaded once.
+    const revive = (trigger: string) =>
+      void reviveOrphanedTabsOnce()
+        .then((reloaded) => {
+          if (reloaded?.length) console.log(`[abr] reloaded ${reloaded.length} orphaned YouTube tab(s) (${trigger})`);
+        })
+        .catch((error: unknown) => console.error('[abr] tab revive failed', error));
+    browser.runtime.onInstalled.addListener(({ reason }) => {
+      evaluate('installed');
+      if (reason === 'install' || reason === 'update') revive('installed');
+    });
     browser.runtime.onStartup.addListener(() => evaluate('startup'));
     browser.tabs.onRemoved.addListener((tabId) => {
       void controller.tabGone(tabId).catch((error: unknown) => console.error('[abr] tab-removed failed', error));
@@ -79,5 +92,6 @@ export default defineBackground({
     });
     // Every service-worker start (cheap and idempotent): DNR rules, wake alarm, pushes.
     evaluate('worker-start');
+    revive('worker-start');
   },
 });

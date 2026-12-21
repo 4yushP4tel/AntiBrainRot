@@ -18,6 +18,7 @@ function setup(flavor: 'production' | 'e2e' = 'production') {
     flavor,
     blockedUrl: 'chrome-extension://x/blocked.html',
     wall,
+    epoch: 'test',
     syncRules: vi.fn(async () => null),
     scheduleWake: vi.fn(async () => true),
     pushToTabs: vi.fn(async (p: BackgroundPush) => void tabs.push(p)),
@@ -137,7 +138,11 @@ describe('controller: effects', () => {
     }
     await new Promise((r) => setTimeout(r, 0));
     expect(tabs.filter((p) => p.type === 'warning')).toEqual([
-      { type: 'warning', event: { thresholdMs: 5 * M, limitingKind: 'daily', remainingMs: 5 * M } },
+      {
+        type: 'warning',
+        event: { thresholdMs: 5 * M, limitingKind: 'daily', remainingMs: 5 * M },
+        stamp: { epoch: 'test', seq: expect.any(Number) },
+      },
     ]);
   });
 
@@ -159,6 +164,70 @@ describe('controller: effects', () => {
     const result = await controller.evaluateAndApply('x');
     expect(result.status.now).toBe(T0 + 60 * M);
     expect(deps.scheduleWake).toHaveBeenLastCalledWith(result.nextWakeAt - 60 * M);
+  });
+});
+
+describe('controller: stamps and the read-only status', () => {
+  it('stamps every evaluation in queue order; replies and pushes share the stamp', async () => {
+    const { controller, tabs } = setup();
+    const replies = await Promise.all([1, 2, 3].map((id) => controller.heartbeat(id, true, 'start')));
+    expect(replies.map((r) => r.stamp)).toEqual([
+      { epoch: 'test', seq: 1 },
+      { epoch: 'test', seq: 2 },
+      { epoch: 'test', seq: 3 },
+    ]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(tabs[0]?.stamp).toEqual({ epoch: 'test', seq: 1 });
+  });
+
+  it('a random epoch by default', async () => {
+    const store = createStore({ flavor: 'production', wall });
+    const mk = () =>
+      createController({
+        store,
+        flavor: 'production',
+        blockedUrl: 'b',
+        wall,
+        syncRules: async () => null,
+        scheduleWake: async () => true,
+        pushToTabs: async () => 0,
+        pushToPages: async () => true,
+      });
+    const a = (await mk().evaluateAndApply('x')).stamp.epoch;
+    const b = (await mk().evaluateAndApply('x')).stamp.epoch;
+    expect(a).not.toBe(b);
+  });
+
+  it('getStatus is read-only once the status was applied (no write, no DNR/alarm work)', async () => {
+    const { controller, deps } = setup();
+    await controller.heartbeat(1, true, 'start');
+    clock += 10 * S;
+    const set = vi.spyOn(fakeBrowser.storage.local, 'set');
+    deps.syncRules.mockClear();
+    deps.scheduleWake.mockClear();
+    const status = await controller.getStatus();
+    expect(status.now).toBe(T0 + 10 * S);
+    expect(status.dailyUsedMs).toBe(0); // usage is only counted by beats
+    expect(set).not.toHaveBeenCalled();
+    expect(deps.syncRules).not.toHaveBeenCalled();
+    expect(deps.scheduleWake).not.toHaveBeenCalled();
+  });
+
+  it('getStatus evaluates fully when the status changed since it was applied (late alarm, fresh worker)', async () => {
+    const { controller, deps } = setup();
+    expect((await controller.getStatus()).phase).toBe('ok'); // fresh worker: nothing applied yet
+    expect(deps.syncRules).toHaveBeenCalledTimes(1);
+
+    await controller.saveSettings({ limits: { sessionLimitMs: M, cooldownMs: M } });
+    await controller.heartbeat(1, true, 'start');
+    for (let i = 0; i < 4; i++) {
+      clock += 15 * S;
+      await controller.heartbeat(1, true, 'interval');
+    }
+    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: true, hideShorts: true });
+    clock += M; // cooldown over, but no alarm ran
+    expect((await controller.getStatus()).phase).toBe('ok');
+    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: false, hideShorts: true });
   });
 });
 

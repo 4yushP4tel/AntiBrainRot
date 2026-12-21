@@ -146,6 +146,14 @@ All rules live in pure functions (`now` is always a parameter); the background o
 - **What counts:** time is counted only while at least one YouTube tab sent a *visible* heartbeat within `MAX_GAP`
   (20 s prod, 5 s dev/e2e). Each heartbeat adds the time since the last accounted moment, capped at `MAX_GAP`, once:
   no matter how many tabs are beating, so several tabs never double-count. A hidden heartbeat stops that tab counting.
+- **Picture-in-Picture counts:** a tab whose video plays in Picture-in-Picture (or that has an open Document
+  Picture-in-Picture window) beats as *visible* even when the tab itself is hidden, so PiP playback counts as YouTube use.
+- **Page scripts cannot stop counting (Step 4 hardening):** the content script beats on a timer that reads the real
+  `document.visibilityState` / PiP state every heartbeat interval; lifecycle events only make beats happen sooner.
+  Untrusted (script-dispatched) events are ignored, listeners are registered on `window` in the capture phase at
+  `document_start` (before any page listener), and WXT's forgeable "newer content script" event cannot shut the
+  script down (it only stops when the extension context is really gone). After an install, update, reload or
+  re-enable, YouTube tabs whose content script is missing or orphaned are reloaded once (ping, then `tabs.reload`).
 - **Clock set back:** detected when `now` is earlier than the last seen time. Every stored timestamp (last accrual,
   tab beats, session start/last active/cooldown start and the `dayResetsAt` boundary) is shifted back by the same
   amount, so the jump adds no (negative) time, does not reset the day, does not shorten or extend a cooldown, and

@@ -122,25 +122,28 @@ describe('getHideSettings / onHideSettingsChanged (background messages, no stora
     const cb = vi.fn();
     const off = onHideSettingsChanged(cb, events, 'me');
 
-    emit({ type: 'status', status: {} });
-    emit({ type: 'config', config: config(ALL_OFF) }, 'someone-else');
-    emit({ type: 'config' });
+    const stamp = { epoch: 'e', seq: 1 };
+    emit({ type: 'status', status: {}, stamp });
+    emit({ type: 'config', config: config(ALL_OFF), stamp }, 'someone-else');
+    emit({ type: 'config', stamp });
+    emit({ type: 'config', config: config(ALL_OFF) }); // unstamped
     expect(cb).not.toHaveBeenCalled();
 
-    emit({ type: 'config', config: config({ ...ALL_ON, homeFeed: false }) });
-    expect(cb).toHaveBeenLastCalledWith({ ...ALL_ON, homeFeed: false });
-    emit({ type: 'config', config: config({ homeFeed: 'no' }) });
-    expect(cb).toHaveBeenLastCalledWith(ALL_ON);
+    emit({ type: 'config', config: config({ ...ALL_ON, homeFeed: false }), stamp });
+    expect(cb).toHaveBeenLastCalledWith({ ...ALL_ON, homeFeed: false }, stamp);
+    emit({ type: 'config', config: config({ homeFeed: 'no' }), stamp: { epoch: 'e', seq: 2 } });
+    expect(cb).toHaveBeenLastCalledWith(ALL_ON, { epoch: 'e', seq: 2 });
 
     off();
-    emit({ type: 'config', config: config(ALL_OFF) });
+    emit({ type: 'config', config: config(ALL_OFF), stamp });
     expect(cb).toHaveBeenCalledTimes(2);
   });
 
   it('listens on runtime.onMessage by default', async () => {
     const cb = vi.fn();
     onHideSettingsChanged(cb);
-    await fakeBrowser.runtime.onMessage.trigger({ type: 'config', config: config(ALL_OFF) }, { id: fakeBrowser.runtime.id }, () => undefined);
-    expect(cb).toHaveBeenCalledWith(ALL_OFF);
+    const stamp = { epoch: 'e', seq: 3 };
+    await fakeBrowser.runtime.onMessage.trigger({ type: 'config', config: config(ALL_OFF), stamp }, { id: fakeBrowser.runtime.id }, () => undefined);
+    expect(cb).toHaveBeenCalledWith(ALL_OFF, stamp);
   });
 });

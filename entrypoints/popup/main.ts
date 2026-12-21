@@ -2,7 +2,7 @@
 import { browser } from 'wxt/browser';
 import type { StatusSnapshot } from '@/types/state';
 import { formatClock, formatDuration } from '@/lib/core/time';
-import { isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
+import { createStampGate, isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
 
 const REFRESH_MS = 1_000;
 
@@ -36,8 +36,11 @@ async function refresh(): Promise<void> {
   }
 }
 
+// Pushes are stamped: a late, older one never overwrites a newer one. (Polls always read the current status.)
+const statusGate = createStampGate();
 browser.runtime.onMessage.addListener((message, sender) => {
-  if (sender.id === browser.runtime.id && isBackgroundPush(message) && message.type === 'status') render(message.status);
+  if (sender.id !== browser.runtime.id || !isBackgroundPush(message) || message.type !== 'status') return;
+  if (statusGate.accept(message.stamp)) render(message.status);
 });
 void refresh();
 setInterval(() => void refresh(), REFRESH_MS);

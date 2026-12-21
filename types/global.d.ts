@@ -29,6 +29,8 @@ export interface AbrTestHook {
   fireAlarms: () => Promise<StatusSnapshot>;
   /** Default settings, fresh usage, clock offset 0. */
   reset: () => Promise<StatusSnapshot>;
+  /** Runs the orphaned-tab check now (ignores the once-per-session flag); resolves with the reloaded tab ids. */
+  reviveTabs: () => Promise<number[]>;
 }
 
 declare global {

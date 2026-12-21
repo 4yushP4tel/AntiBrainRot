@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { isBackgroundPush, isContextInvalidated, sendRequest } from '@/lib/shared/messaging';
+import { BackgroundReplyError, createStampGate, isBackgroundPush, isContextInvalidated, sendRequest } from '@/lib/shared/messaging';
 import { isExtensionPage, isYouTubeUrl } from '@/lib/shared/urls';
 
 describe('sendRequest', () => {
   it('unwraps ok replies and throws on errors or missing replies', async () => {
     await expect(sendRequest({ type: 'getStatus' }, async () => ({ ok: true, value: 42 }))).resolves.toBe(42);
     await expect(sendRequest({ type: 'getStatus' }, async () => ({ ok: false, error: 'nope' }))).rejects.toThrow('nope');
+    await expect(sendRequest({ type: 'getStatus' }, async () => ({ ok: false, error: 'x' }))).rejects.toBeInstanceOf(BackgroundReplyError);
     await expect(sendRequest({ type: 'getStatus' }, async () => undefined)).rejects.toThrow('No reply');
     await expect(sendRequest({ type: 'getStatus' }, async () => ({ value: 1 }))).rejects.toThrow('No reply');
   });
@@ -17,14 +18,28 @@ describe('isContextInvalidated', () => {
     expect(isContextInvalidated('Error: Extension context invalidated')).toBe(true);
     expect(isContextInvalidated(new Error('Could not establish connection'))).toBe(false);
   });
+
+  it('never treats a background reply error as invalidation, whatever its text', () => {
+    expect(isContextInvalidated(new BackgroundReplyError('Extension context invalidated.'))).toBe(false);
+    expect(new BackgroundReplyError('x').name).toBe('BackgroundReplyError');
+  });
 });
 
 describe('isBackgroundPush', () => {
-  it('accepts the four push types with their payload object', () => {
-    expect(isBackgroundPush({ type: 'status', status: {} })).toBe(true);
-    expect(isBackgroundPush({ type: 'warning', event: {} })).toBe(true);
-    expect(isBackgroundPush({ type: 'block', block: {} })).toBe(true);
-    expect(isBackgroundPush({ type: 'config', config: {} })).toBe(true);
+  const stamp = { epoch: 'e', seq: 1 };
+
+  it('accepts the four push types with their payload object and a stamp', () => {
+    expect(isBackgroundPush({ type: 'status', status: {}, stamp })).toBe(true);
+    expect(isBackgroundPush({ type: 'warning', event: {}, stamp })).toBe(true);
+    expect(isBackgroundPush({ type: 'block', block: {}, stamp })).toBe(true);
+    expect(isBackgroundPush({ type: 'config', config: {}, stamp })).toBe(true);
+  });
+
+  it('rejects pushes without a valid stamp', () => {
+    expect(isBackgroundPush({ type: 'status', status: {} })).toBe(false);
+    expect(isBackgroundPush({ type: 'status', status: {}, stamp: { epoch: 1, seq: 1 } })).toBe(false);
+    expect(isBackgroundPush({ type: 'status', status: {}, stamp: { epoch: 'e', seq: NaN } })).toBe(false);
+    expect(isBackgroundPush({ type: 'status', status: {}, stamp: null })).toBe(false);
   });
 
   it('rejects requests, missing payloads and junk', () => {
@@ -34,6 +49,28 @@ describe('isBackgroundPush', () => {
     expect(isBackgroundPush({ type: 'toString', toString: {} })).toBe(false);
     expect(isBackgroundPush(null)).toBe(false);
     expect(isBackgroundPush('status')).toBe(false);
+  });
+});
+
+describe('createStampGate', () => {
+  it('drops older stamps of the same epoch, accepts equal and newer ones', () => {
+    const gate = createStampGate();
+    expect(gate.seen).toBe(false);
+    expect(gate.accept({ epoch: 'a', seq: 5 })).toBe(true);
+    expect(gate.seen).toBe(true);
+    expect(gate.accept({ epoch: 'a', seq: 4 })).toBe(false);
+    expect(gate.accept({ epoch: 'a', seq: 5 })).toBe(true);
+    expect(gate.accept({ epoch: 'a', seq: 9 })).toBe(true);
+    expect(gate.accept({ epoch: 'a', seq: 6 })).toBe(false);
+  });
+
+  it('treats a new epoch (restarted worker) as newer and refuses malformed stamps', () => {
+    const gate = createStampGate();
+    expect(gate.accept({ epoch: 'a', seq: 50 })).toBe(true);
+    expect(gate.accept({ epoch: 'b', seq: 1 })).toBe(true);
+    expect(gate.accept({ epoch: 'b', seq: 0 })).toBe(false);
+    expect(gate.accept(undefined)).toBe(false);
+    expect(gate.accept({ epoch: 'b' })).toBe(false);
   });
 });
 

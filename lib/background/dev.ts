@@ -19,6 +19,8 @@ export interface DevDeps {
   wakeAlarmAt(): Promise<number | null>;
   /** Reloads the extension (`runtime.reload`). */
   reload(): void;
+  /** `reviveOrphanedTabs()` (lib/background/tabs.ts). */
+  reviveTabs(): Promise<number[]>;
   wall?: () => number;
 }
 
@@ -126,5 +128,6 @@ export function createTestHook(deps: DevDeps, handle = createDevHandler(deps)): 
     advanceClock: (ms) => dev({ type: 'dev:advanceClock', ms }),
     fireAlarms: () => dev({ type: 'dev:fireAlarms' }),
     reset: () => dev({ type: 'dev:reset' }),
+    reviveTabs: () => deps.reviveTabs(),
   };
 }
