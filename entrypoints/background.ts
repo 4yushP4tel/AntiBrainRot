@@ -14,7 +14,7 @@ import {
   SWEEP_DELAY_MS,
   type BlockPush,
 } from '@/lib/background/enforce';
-import { createPushQueue, showWarningNotification } from '@/lib/background/notify';
+import { createPushQueue, notificationPermissionLevel, showWarningNotification } from '@/lib/background/notify';
 import { createRouter, type DevHandler, type MessageSender } from '@/lib/background/router';
 import { createStore, restrictStorageToTrustedContexts } from '@/lib/background/store';
 import { reviveOrphanedTabs, reviveOrphanedTabsOnce } from '@/lib/background/tabs';
@@ -35,12 +35,12 @@ export default defineBackground({
     // sweep for any page that did not leave. Tabs that left YouTube stop counting at once.
     const enforceBlock = (push: BlockPush) =>
       pushes.run(async () => {
-        const { acked, redirected } = await blockOpenTabs(push, blockedUrl);
+        const { acked, redirected } = await blockOpenTabs(push, blockedUrl, isBlocked);
         for (const id of [...acked, ...redirected]) void tabGone(id);
         setTimeout(() => {
-          void isBlocked()
-            .then((blocked) => (blocked ? redirectRemainingTabs(blockedUrl) : []))
-            .catch((error: unknown) => console.error('[abr] block sweep failed', error));
+          void redirectRemainingTabs(blockedUrl, isBlocked).catch((error: unknown) =>
+            console.error('[abr] block sweep failed', error),
+          );
         }, SWEEP_DELAY_MS);
         return acked.length + redirected.length;
       }, 0);
@@ -69,6 +69,7 @@ export default defineBackground({
         reload: () => browser.runtime.reload(),
         reviveTabs: () => reviveOrphanedTabs(),
         dynamicRules: () => browser.declarativeNetRequest.getDynamicRules(),
+        notificationPermission: () => notificationPermissionLevel(),
       };
       dev = createDevHandler(devDeps);
       globalThis.__abrTest = createTestHook(devDeps, dev);
@@ -97,16 +98,22 @@ export default defineBackground({
     browser.alarms.onAlarm.addListener((alarm) => {
       if (alarm.name === WAKE_ALARM) evaluate('alarm');
     });
-    // YouTube tabs left without a live content script (install/update/reload/re-enable) are reloaded once.
+    // YouTube tabs left without a live content script (install/update/reload/re-enable) are reloaded once,
+    // but only AFTER an evaluation has brought the DNR rules up to date: dynamic rules survive a reload,
+    // so a block that expired while the extension was being reloaded can still have its redirect rule
+    // installed, and reloading a tab before that rule is removed sent it to the blocked page.
     const revive = (trigger: string) =>
-      void reviveOrphanedTabsOnce()
+      void controller
+        .evaluateAndApply(trigger)
+        .catch((error: unknown) => console.error(`[abr] ${trigger} failed`, error))
+        .then(() => reviveOrphanedTabsOnce())
         .then((reloaded) => {
           if (reloaded?.length) console.log(`[abr] reloaded ${reloaded.length} orphaned YouTube tab(s) (${trigger})`);
         })
         .catch((error: unknown) => console.error('[abr] tab revive failed', error));
     browser.runtime.onInstalled.addListener(({ reason }) => {
-      evaluate('installed');
       if (reason === 'install' || reason === 'update') revive('installed');
+      else evaluate('installed');
     });
     browser.runtime.onStartup.addListener(() => evaluate('startup'));
     // Fallback for navigations DNR does not catch (bfcache, YouTube's service worker, SPA navigations).
@@ -130,8 +137,7 @@ export default defineBackground({
     void restrictStorageToTrustedContexts().then((result) => {
       console.log(`[abr] background started (mode: ${FLAVOR}, storage access level: ${result})`);
     });
-    // Every service-worker start (cheap and idempotent): DNR rules, wake alarm, pushes.
-    evaluate('worker-start');
+    // Every service-worker start (cheap and idempotent): DNR rules, wake alarm, pushes; then the revive.
     revive('worker-start');
   },
 });

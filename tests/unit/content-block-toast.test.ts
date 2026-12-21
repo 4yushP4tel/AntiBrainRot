@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { startBlocker, type BlockerEnv } from '@/lib/content/block';
-import { createToaster, isToastPayload, TOAST_HOST_ATTR, TOAST_MS, type ToastEnv } from '@/lib/content/toast';
+import { createToaster, HOST_STYLE, isToastPayload, TOAST_HOST_ATTR, TOAST_MS, type ToastEnv } from '@/lib/content/toast';
 
 // ---- Minimal fake DOM (the unit tests run in Node) ----
 
@@ -12,6 +12,10 @@ class FakeEl {
   textContent = '';
   parent: FakeEl | null = null;
   shadow: { mode: string; root: FakeEl } | null = null;
+  styles = new Map<string, string>();
+  style = {
+    setProperty: (prop: string, value: string, priority?: string) => void this.styles.set(prop, `${value}${priority ? ` !${priority}` : ''}`),
+  };
   constructor(readonly tag: string) {}
   setAttribute(k: string, v: string) {
     this.attrs.set(k, v);
@@ -88,6 +92,42 @@ describe('toast', () => {
     const tags = (el: FakeEl): string[] => [el.tag, ...el.children.flatMap(tags), ...(el.shadow ? tags(el.shadow.root) : [])];
     expect(tags(host)).not.toContain('button');
     expect(tags(host)).not.toContain('a');
+  });
+
+  it('the host itself is a fixed box at the bottom right, on top of everything, styled !important inline', () => {
+    const { env, html } = toastEnv();
+    createToaster(env).show(payload);
+    const host = html.children[0] as FakeEl;
+    expect(host.styles.get('position')).toBe('fixed !important');
+    expect(host.styles.get('z-index')).toBe('2147483647 !important');
+    expect(host.styles.get('inset')).toBe('auto 24px 24px auto !important');
+    expect(host.styles.get('pointer-events')).toBe('none !important');
+    expect(host.styles.get('display')).toBe('block !important');
+    expect([...host.styles.keys()]).toEqual(Object.keys(HOST_STYLE));
+    expect([...host.styles.keys()][0]).toBe('all'); // reset first, then every property set again
+  });
+
+  it('enters the top layer as a manual popover where the Popover API exists (and survives it failing)', () => {
+    const { env, html } = toastEnv();
+    const shown: FakeEl[] = [];
+    const proto = FakeEl.prototype as unknown as { showPopover?: () => void; popover?: string };
+    proto.showPopover = function (this: FakeEl) {
+      shown.push(this);
+    };
+    try {
+      createToaster(env).show(payload);
+      const host = html.children[0] as FakeEl & { popover?: string };
+      expect(shown).toEqual([host]);
+      expect(host.popover).toBe('manual');
+      proto.showPopover = () => {
+        throw new Error('InvalidStateError');
+      };
+      const second = toastEnv();
+      createToaster(second.env).show(payload);
+      expect(second.html.children).toHaveLength(1);
+    } finally {
+      delete proto.showPopover;
+    }
   });
 
   it('dismisses itself after TOAST_MS; a new toast replaces the visible one', () => {

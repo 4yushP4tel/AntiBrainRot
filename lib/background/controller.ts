@@ -2,7 +2,14 @@
 // inside the store's queue: load (sanitized) → optional update → evaluate → write → DNR rules → wake alarm
 // → pushes. Browser APIs are injected so this is unit-testable.
 import type { ContentConfig, HeartbeatReason, ToastPayload } from '@/types/content';
-import type { BackgroundPush, HeartbeatResponse, PushStamp, SaveSettingsResponse } from '@/types/messages';
+import type {
+  BackgroundPush,
+  HeartbeatResponse,
+  PushStamp,
+  SaveSettingsResponse,
+  WarningCheck,
+  WarningRecord,
+} from '@/types/messages';
 import type { BuildFlavor, Settings } from '@/types/settings';
 import type { EvaluateResult, Phase, StatusSnapshot, UsageState } from '@/types/state';
 import { applyHeartbeat, applyTabGone } from '@/lib/core/accounting';
@@ -84,11 +91,15 @@ export interface ControllerDiagnostics {
   errors: EffectError[];
   /** Evaluations whose effects ran in this worker's life. */
   evaluations: number;
+  /** Most recent warnings emitted, newest last (at most `MAX_WARNING_RECORDS`). */
+  warningLog: WarningRecord[];
+  lastWarningCheck: WarningCheck | null;
 }
 
 /** An effect that has not settled after this long is reported as failed, so it never stalls the others. */
 export const EFFECT_TIMEOUT_MS = 10_000;
 export const MAX_EFFECT_ERRORS = 10;
+export const MAX_WARNING_RECORDS = 10;
 
 /** What makes a status push worth sending (not the counters, which change on every beat). */
 const statusKey = (s: StatusSnapshot): string => JSON.stringify([s.phase, s.block, s.settings]);
@@ -117,6 +128,9 @@ export function createController(deps: ControllerDeps): Controller {
 
   const errors: EffectError[] = [];
   let evaluations = 0;
+  const warningLog: WarningRecord[] = [];
+  let lastWarningCheck: WarningCheck | null = null;
+  const failure = (error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`;
 
   /**
    * Runs one effect in isolation: a synchronous throw, a rejection or a hang (after `EFFECT_TIMEOUT_MS`)
@@ -145,13 +159,25 @@ export function createController(deps: ControllerDeps): Controller {
     );
   }
 
-  async function applyEffects(result: Evaluation, settings: Settings, offsetMs: number): Promise<void> {
+  async function applyEffects(result: Evaluation, settings: Settings, offsetMs: number, trigger: string): Promise<void> {
     const { status, stamp } = result;
     evaluations++;
+    lastWarningCheck = {
+      at: wall(),
+      trigger,
+      phase: status.phase,
+      effectiveMs: status.remaining.effectiveMs,
+      watching: result.watching,
+      thresholdsMs: [...settings.warnings.thresholdsMs],
+      ledger: { ...result.state.warnings, firedMs: [...result.state.warnings.firedMs] },
+      emitted: result.warnings.length,
+    };
     // Each effect is isolated (see `quietly`): a failing or hanging one never skips the others.
     // Rules and the alarm first (so an unblock has lifted the rules before the pages hear about it).
     await Promise.all([
-      quietly('DNR sync', () => deps.syncRules({ blocked: status.phase === 'blocked', hideShorts: settings.hide.shorts })),
+      quietly('DNR sync', () =>
+        deps.syncRules({ blocked: status.phase === 'blocked', hideShorts: settings.hide.shorts, blockedUrl: deps.blockedUrl }),
+      ),
       quietly('wake alarm', () => deps.scheduleWake(toRealTime(result.nextWakeAt, offsetMs, flavor))),
     ]);
 
@@ -177,12 +203,43 @@ export function createController(deps: ControllerDeps): Controller {
     // The ledger already recorded these as fired, so each shows once (toast and/or system notification).
     for (const event of result.warnings) {
       const toast = warningToast(event, settings);
-      if (settings.warnings.inPageToast) void quietly('warning push', () => deps.pushToTabs({ type: 'warning', event, toast, stamp }));
-      if (settings.warnings.systemNotification) void quietly('notification', () => deps.showNotification(toast));
+      const record: WarningRecord = {
+        at: wall(),
+        trigger,
+        event: { ...event },
+        title: toast.title,
+        toastTabs: settings.warnings.inPageToast ? 'pending' : 'off',
+        notification: settings.warnings.systemNotification ? 'pending' : 'off',
+      };
+      warningLog.push(record);
+      if (warningLog.length > MAX_WARNING_RECORDS) warningLog.shift();
+      console.log(`[abr] warning: ${toast.title} (${trigger})`);
+      if (settings.warnings.inPageToast) {
+        void quietly('warning push', async () => {
+          try {
+            const tabs = await deps.pushToTabs({ type: 'warning', event, toast, stamp });
+            record.toastTabs = typeof tabs === 'number' ? tabs : String(tabs);
+          } catch (error) {
+            record.toastTabs = failure(error);
+            throw error;
+          }
+        });
+      }
+      if (settings.warnings.systemNotification) {
+        void quietly('notification', async () => {
+          try {
+            await deps.showNotification(toast);
+            record.notification = 'shown';
+          } catch (error) {
+            record.notification = failure(error);
+            throw error;
+          }
+        });
+      }
     }
   }
 
-  function evaluateAndApply(_trigger: string, update?: Update): Promise<Evaluation> {
+  function evaluateAndApply(trigger: string, update?: Update): Promise<Evaluation> {
     return store.mutate(async (snapshot) => {
       const changes = update ? update(snapshot) : {};
       const settings = changes.settings ?? snapshot.settings;
@@ -195,7 +252,7 @@ export function createController(deps: ControllerDeps): Controller {
         usage: result.state,
         devClockOffsetMs: changes.devClockOffsetMs,
         result,
-        after: () => applyEffects(result, settings, offsetMs),
+        after: () => applyEffects(result, settings, offsetMs, trigger),
       };
     });
   }
@@ -243,7 +300,13 @@ export function createController(deps: ControllerDeps): Controller {
     return { ok: true, status: result.status };
   }
 
-  const diagnostics = (): ControllerDiagnostics => ({ lastPhase, errors: errors.map((e) => ({ ...e })), evaluations });
+  const diagnostics = (): ControllerDiagnostics => ({
+    lastPhase,
+    errors: errors.map((e) => ({ ...e })),
+    evaluations,
+    warningLog: warningLog.map((r) => ({ ...r, event: { ...r.event } })),
+    lastWarningCheck: lastWarningCheck && { ...lastWarningCheck },
+  });
 
   return { evaluateAndApply, heartbeat, tabGone, getStatus, getContentConfig, saveSettings, contentConfig, diagnostics };
 }

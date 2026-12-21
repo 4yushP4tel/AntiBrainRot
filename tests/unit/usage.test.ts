@@ -81,6 +81,16 @@ describe('sanitizeUsageState', () => {
     ).toEqual({ usedMs: M, startedAt: null, lastActiveAt: null, cooldownStartedAt: T0 });
   });
 
+  it('keeps a valid lastLeftMs in the warning ledger and drops a corrupted one', () => {
+    expect(sanitizeUsageState({ ...valid, warnings: { firedMs: [M], lastLeftMs: 30_000 } }, T0).warnings).toEqual({
+      firedMs: [M],
+      lastLeftMs: 30_000,
+    });
+    for (const lastLeftMs of [Number.NaN, -1, 'x', null]) {
+      expect(sanitizeUsageState({ ...valid, warnings: { firedMs: [M], lastLeftMs } }, T0).warnings).toEqual({ firedMs: [M] });
+    }
+  });
+
   it('handles missing containers', () => {
     const out = sanitizeUsageState({ schemaVersion: 1 }, T0);
     expect(out).toEqual(initialUsageState(T0));

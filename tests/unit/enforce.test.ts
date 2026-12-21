@@ -10,6 +10,8 @@ import {
 import type { TabInfo } from '@/lib/background/notify';
 
 const BLOCKED = 'chrome-extension://abc/blocked.html';
+const YES = async () => true;
+const NO = async () => false;
 const PUSH: BlockPush = {
   type: 'block',
   block: { reasons: ['daily'], until: 1, dailyResetsAt: 1, cooldownEndsAt: null },
@@ -49,7 +51,7 @@ describe('isBlockAck', () => {
 describe('blockOpenTabs', () => {
   it('queries all three blocked domains and sends the block push to each tab', async () => {
     const { api } = fakeApi([{ id: 1, url: 'https://www.youtube.com/' }], { 1: { blocked: true } });
-    await blockOpenTabs(PUSH, BLOCKED, api);
+    await blockOpenTabs(PUSH, BLOCKED, YES, api);
     expect(api.queryTabs).toHaveBeenCalledWith(['*://*.youtube.com/*', '*://youtu.be/*', '*://*.youtube-nocookie.com/*']);
     expect(api.sendToTab).toHaveBeenCalledWith(1, PUSH);
   });
@@ -70,7 +72,7 @@ describe('blockOpenTabs', () => {
       4: { ok: true },
       5: { blocked: false },
     });
-    const outcome = await blockOpenTabs(PUSH, BLOCKED, api);
+    const outcome = await blockOpenTabs(PUSH, BLOCKED, YES, api);
     expect(outcome).toEqual({ acked: [1, 5], redirected: [2, 3, 4] });
     expect(updated.sort((a, b) => a[0] - b[0])).toEqual([
       [2, `${BLOCKED}?from=${encodeURIComponent('https://www.youtube.com/watch?v=b')}`],
@@ -79,20 +81,39 @@ describe('blockOpenTabs', () => {
     ]);
   });
 
-  it('a tab without a visible url still goes to the blocked page (no ?from=); a closed tab is skipped', async () => {
-    const { api, updated } = fakeApi([{ id: 7 }, { id: 666, url: 'https://www.youtube.com/' }], {
-      7: new Error('x'),
-      666: new Error('x'),
-    });
-    expect(await blockOpenTabs(PUSH, BLOCKED, api)).toEqual({ acked: [], redirected: [7] });
-    expect(updated).toEqual([[7, BLOCKED]]);
+  it('never navigates a tab whose url it cannot see; a loading tab keeps its pendingUrl as ?from=', async () => {
+    const { api, updated } = fakeApi(
+      [{ id: 7 }, { id: 8, pendingUrl: 'https://www.youtube.com/results?search_query=chess' }, { id: 666, url: 'https://www.youtube.com/' }],
+      { 7: new Error('x'), 8: new Error('x'), 666: new Error('x') },
+    );
+    expect(await blockOpenTabs(PUSH, BLOCKED, YES, api)).toEqual({ acked: [], redirected: [8] });
+    expect(updated).toEqual([[8, `${BLOCKED}?from=${encodeURIComponent('https://www.youtube.com/results?search_query=chess')}`]]);
+    // Every tabs.update target carries ?from= (a bare blocked.html never comes from tabs.update).
+    expect(updated.every(([, url]) => url.startsWith(`${BLOCKED}?from=`))).toBe(true);
+  });
+
+  it('does nothing at all when a fresh check says the block is over (a queued block push ran late)', async () => {
+    const { api, updated } = fakeApi([{ id: 1, url: 'https://www.youtube.com/' }], { 1: new Error('x') });
+    expect(await blockOpenTabs(PUSH, BLOCKED, NO, api)).toEqual({ acked: [], redirected: [] });
+    expect(api.queryTabs).not.toHaveBeenCalled();
+    expect(api.sendToTab).not.toHaveBeenCalled();
+    expect(updated).toEqual([]);
+  });
+
+  it('re-checks before each tabs.update: a block lifted while the push was out moves no tab', async () => {
+    const { api, updated } = fakeApi([{ id: 2, url: 'https://www.youtube.com/watch?v=b' }], { 2: new Error('x') });
+    const checks = [true, false];
+    const stillBlocked = vi.fn(async () => checks.shift() ?? false);
+    expect(await blockOpenTabs(PUSH, BLOCKED, stillBlocked, api)).toEqual({ acked: [], redirected: [] });
+    expect(stillBlocked).toHaveBeenCalledTimes(2);
+    expect(updated).toEqual([]);
   });
 
   it('resolves with nothing when tabs.query fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { api } = fakeApi([], {});
     vi.mocked(api.queryTabs).mockRejectedValueOnce(new Error('nope'));
-    expect(await blockOpenTabs(PUSH, BLOCKED, api)).toEqual({ acked: [], redirected: [] });
+    expect(await blockOpenTabs(PUSH, BLOCKED, YES, api)).toEqual({ acked: [], redirected: [] });
     expect(warn).toHaveBeenCalled();
   });
 });
@@ -109,9 +130,17 @@ describe('redirectRemainingTabs', () => {
       ],
       {},
     );
-    expect(await redirectRemainingTabs(BLOCKED, api)).toEqual([1, 4]);
+    expect(await redirectRemainingTabs(BLOCKED, YES, api)).toEqual([1, 4]);
     expect(updated.map(([id]) => id)).toEqual([1, 4]);
     expect(api.sendToTab).not.toHaveBeenCalled();
+  });
+
+  it('stops as soon as a fresh check says not blocked', async () => {
+    const { api, updated } = fakeApi([{ id: 1, url: 'https://www.youtube.com/' }, { id: 2, url: 'https://www.youtube.com/' }], {});
+    const checks = [true, false];
+    expect(await redirectRemainingTabs(BLOCKED, async () => checks.shift() ?? false, api)).toEqual([1]);
+    expect(updated.map(([id]) => id)).toEqual([1]);
+    expect(await redirectRemainingTabs(BLOCKED, NO, api)).toEqual([]);
   });
 });
 

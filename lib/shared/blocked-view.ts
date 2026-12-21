@@ -47,3 +47,22 @@ export function blockedView(status: StatusSnapshot, now: number): BlockedView {
     usedToday,
   };
 }
+
+/** The blocked page sends a tab back at most once in this window (guards against a redirect loop). */
+export const BOUNCE_GUARD_MS = 10_000;
+
+/**
+ * Whether the blocked page should send the tab straight back to `returnUrl`: its FIRST status says
+ * nothing is blocked (it was reached by a stale redirect, e.g. a DNR rule left from a block that expired
+ * while the worker was not running), it knows where the tab came from, and it did not already bounce
+ * within `BOUNCE_GUARD_MS` (a rule that keeps redirecting must not loop).
+ */
+export function shouldBounce(
+  firstStatus: Pick<StatusSnapshot, 'phase'>,
+  returnUrl: string | null,
+  lastBounceAt: number | null,
+  wallNow: number,
+): boolean {
+  if (firstStatus.phase !== 'ok' || !returnUrl) return false;
+  return lastBounceAt === null || !(wallNow - lastBounceAt < BOUNCE_GUARD_MS);
+}

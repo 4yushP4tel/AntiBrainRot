@@ -1,6 +1,11 @@
 // In-page warning toast ("5 minutes of YouTube left today"). Rendered in a CLOSED shadow root so the page's
 // scripts and styles cannot read, restyle or remove its content. It is text only: no buttons, no links,
 // it ignores the pointer (clicks go to the page underneath) and dismisses itself after `TOAST_MS`.
+//
+// The HOST itself is the fixed-position box (bottom right, highest z-index) with inline `!important`
+// styles, which beat any page stylesheet, so the page cannot move, size or hide it with CSS. Where the
+// Popover API exists the host also enters the top layer (`popover="manual"`), so it shows above everything,
+// including a fullscreen video player.
 import type { ToastPayload } from '@/types/content';
 
 export const TOAST_MS = 8_000;
@@ -15,11 +20,30 @@ export function isToastPayload(value: unknown): value is ToastPayload {
   return typeof title === 'string' && typeof body === 'string' && (level === 'info' || level === 'warn');
 }
 
+/** Inline `!important` styles of the host (the toast's fixed box). */
+export const HOST_STYLE: Readonly<Record<string, string>> = Object.freeze({
+  all: 'initial',
+  position: 'fixed',
+  inset: 'auto 24px 24px auto',
+  'z-index': '2147483647',
+  display: 'block',
+  visibility: 'visible',
+  opacity: '1',
+  transform: 'none',
+  margin: '0',
+  padding: '0',
+  border: '0',
+  background: 'transparent',
+  overflow: 'visible',
+  width: 'auto',
+  height: 'auto',
+  'max-width': 'min(360px, calc(100vw - 48px))',
+  'pointer-events': 'none',
+});
+
 const STYLE = `
-:host { all: initial; }
 .toast {
-  position: fixed; right: 24px; bottom: 24px; z-index: 2147483647;
-  max-width: min(360px, calc(100vw - 48px)); box-sizing: border-box;
+  box-sizing: border-box;
   padding: 14px 18px; border-radius: 12px; pointer-events: none;
   font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: #f5f5f5; background: rgba(28, 28, 30, 0.94);
@@ -61,6 +85,7 @@ export function createToaster(env?: ToastEnv): Toaster {
     dismiss();
     const el = doc.createElement('div');
     el.setAttribute(TOAST_HOST_ATTR, '');
+    for (const [prop, value] of Object.entries(HOST_STYLE)) el.style.setProperty(prop, value, 'important');
     const root = el.attachShadow({ mode: 'closed' });
 
     const style = doc.createElement('style');
@@ -81,6 +106,14 @@ export function createToaster(env?: ToastEnv): Toaster {
 
     // <html>, not <body>: present from document_start and outside YouTube's app tree.
     doc.documentElement.append(el);
+    if (typeof el.showPopover === 'function') {
+      try {
+        el.popover = 'manual';
+        el.showPopover();
+      } catch {
+        // Not shown as a popover (e.g. not connected): the fixed host still shows.
+      }
+    }
     host = el;
     timer = win.setTimeout(dismiss, TOAST_MS);
   }

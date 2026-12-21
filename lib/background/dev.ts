@@ -24,6 +24,8 @@ export interface DevDeps {
   reviveTabs(): Promise<number[]>;
   /** `declarativeNetRequest.getDynamicRules()`. */
   dynamicRules(): Promise<unknown[]>;
+  /** `notifications.getPermissionLevel()`. */
+  notificationPermission(): Promise<string>;
 }
 
 type Obj = Record<string, unknown>;
@@ -101,12 +103,20 @@ export function createDevHandler(deps: DevDeps): (command: DevCommand) => Promis
       case 'dev:fireAlarms':
         return status(controller.evaluateAndApply('alarm'));
       case 'dev:rules': {
-        const [current, rules, wakeAlarmAt] = await Promise.all([
+        const [current, rules, wakeAlarmAt, notificationPermission] = await Promise.all([
           controller.getStatus(),
           deps.dynamicRules(),
           deps.wakeAlarmAt(),
+          deps.notificationPermission().catch((error: unknown) => `unknown: ${String(error)}`),
         ]);
-        const info: DevRulesInfo = { revision: CODE_REVISION, phase: current.phase, rules, wakeAlarmAt, ...controller.diagnostics() };
+        const info: DevRulesInfo = {
+          revision: CODE_REVISION,
+          phase: current.phase,
+          rules,
+          wakeAlarmAt,
+          notificationPermission,
+          ...controller.diagnostics(),
+        };
         return info;
       }
       case 'dev:reload':

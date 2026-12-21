@@ -2,9 +2,11 @@
 // Deliberately NO buttons: no "more time", no snooze, no link to the settings. When the countdown reaches
 // zero it asks the background (`getStatus` re-evaluates lazily, so a late alarm never keeps anyone
 // blocked); once unblocked it offers a link back to where the tab was (`?from=`, YouTube URLs only).
+// A tab that lands here while nothing is blocked (the first status says ok: a stale redirect) is sent
+// straight back to `?from=` (at most once per `BOUNCE_GUARD_MS`, so a stuck rule cannot loop).
 import { browser } from 'wxt/browser';
 import type { StatusSnapshot } from '@/types/state';
-import { blockedView } from '@/lib/shared/blocked-view';
+import { blockedView, shouldBounce } from '@/lib/shared/blocked-view';
 import { createStampGate, isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
 import { returnUrlFromSearch } from '@/lib/shared/urls';
 
@@ -17,6 +19,9 @@ const field = (id: string) => document.querySelector<HTMLElement>(`[data-testid=
 
 const returnUrl = returnUrlFromSearch(location.search);
 if (returnUrl) (field('return-link') as HTMLAnchorElement).href = returnUrl;
+
+/** `sessionStorage` key (per tab) of the last time this page sent the tab back. */
+const BOUNCE_KEY = 'abrBounceAt';
 
 let status: StatusSnapshot | null = null;
 /** Background time minus page time when `status` arrived (the dev clock may be ahead). */
@@ -47,7 +52,29 @@ function render(): void {
   if (view.msLeft <= 0) void ask();
 }
 
+function lastBounceAt(): number | null {
+  try {
+    const v = Number(sessionStorage.getItem(BOUNCE_KEY));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** On the first status only: leave at once if nothing is blocked (see `shouldBounce`). */
+function bounced(first: StatusSnapshot): boolean {
+  if (!shouldBounce(first, returnUrl, lastBounceAt(), Date.now()) || !returnUrl) return false;
+  try {
+    sessionStorage.setItem(BOUNCE_KEY, String(Date.now()));
+  } catch {
+    return false; // no loop guard available: stay
+  }
+  location.replace(returnUrl);
+  return true;
+}
+
 function accept(next: StatusSnapshot): void {
+  if (status === null && bounced(next)) return;
   status = next;
   skewMs = next.now - Date.now();
   field('error').hidden = true;

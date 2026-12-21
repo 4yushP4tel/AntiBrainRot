@@ -21,9 +21,12 @@ export interface SessionState {
 export interface WarningLedger {
   /**
    * Thresholds already fired. A threshold is re-armed (removed) as soon as the effective time left is
-   * above it again (raised limit, new day, new session), so it can fire again only after that.
+   * above it again, or whenever the time left GREW since the last evaluation (new session after a
+   * cooldown or break, new day, raised limit), so it can fire again only after that.
    */
   firedMs: number[];
+  /** Effective time left at the last evaluation (absent in state stored by older builds). */
+  lastLeftMs?: number;
 }
 
 export interface UsageState {
@@ -95,6 +98,8 @@ export interface EvaluateResult {
   state: UsageState;
   status: StatusSnapshot;
   warnings: WarningEvent[];
+  /** Warnings could fire in this evaluation: not blocked and a tab was watched within MAX_GAP. */
+  watching: boolean;
   /** When the background should wake up next (alarm): the earlier of the cooldown end and the daily reset. */
   nextWakeAt: number;
 }

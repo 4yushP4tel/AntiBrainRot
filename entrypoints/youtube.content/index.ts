@@ -53,16 +53,26 @@ export default defineContentScript({
 
     // Blocking: a `block` push, or any status (push or heartbeat reply, including the first beat at start
     // and the one on `pageshow`) that says blocked, pauses every video and leaves for the blocked page.
-    // Status data is stamped like the config, so a late "blocked" never wins over a newer "ok".
+    // Status data is stamped like the config, so a late "blocked" never wins over a newer "ok". A PUSH is
+    // only acted on after a fresh `getStatus` confirms the block (a queued push can arrive after the block
+    // was lifted); this tab's own requests (heartbeat reply, getStatus) are already fresh.
     const blocker = startBlocker({ blockedUrl: browser.runtime.getURL('/blocked.html') });
     const statusGate = createStampGate();
     /**
      * Status from a push (stamped: only a newer one counts) or from this tab's own request (heartbeat
      * reply / getStatus: always current, so a "blocked" answer always blocks, whatever the gate saw).
      */
+    const confirmBlock = () =>
+      void sendRequest({ type: 'getStatus' })
+        .then((fresh) => {
+          if (fresh?.phase === 'blocked') blocker.block();
+        })
+        .catch(() => undefined); // no answer: the background's own sweep handles a tab still here
     const applyStatus = (status: StatusSnapshot | undefined, stamp: PushStamp | null) => {
       if (stamp !== null && !statusGate.accept(stamp)) return; // a push older than one already applied
-      if (status?.phase === 'blocked') blocker.block();
+      if (status?.phase !== 'blocked') return;
+      if (stamp === null) blocker.block();
+      else confirmBlock();
     };
     // Its own check at start and when the page comes back from the back/forward cache, independent of the
     // heartbeat (which may be delayed by a restarting worker).
@@ -88,11 +98,15 @@ export default defineContentScript({
       }
       if (!isBackgroundPush(message)) return;
       switch (message.type) {
-        case 'block':
+        case 'block': {
           // A block push older than a status already applied is stale (e.g. limits were raised meanwhile).
-          if (statusGate.accept(message.stamp) || blocker.blocked) blocker.block();
-          sendResponse({ blocked: blocker.blocked });
+          // A current one is acknowledged at once (this tab handles it, so the background leaves it alone)
+          // and acted on once a fresh check confirms it.
+          const leaving = statusGate.accept(message.stamp) || blocker.blocked;
+          if (leaving) confirmBlock();
+          sendResponse({ blocked: leaving });
           return;
+        }
         case 'status':
           applyStatus(message.status, message.stamp);
           return;

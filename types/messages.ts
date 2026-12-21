@@ -1,6 +1,6 @@
 // Runtime message contracts (type-only: no runtime code in this module).
 import type { LimitSettings, Settings } from './settings';
-import type { BlockInfo, StatusSnapshot, WarningEvent } from './state';
+import type { BlockInfo, StatusSnapshot, WarningEvent, WarningLedger } from './state';
 import type { ContentConfig, HeartbeatReason, ToastPayload } from './content';
 
 // ---- Requests (content/pages → background) ----
@@ -116,6 +116,32 @@ export interface BlockAck {
   blocked: boolean;
 }
 
+/** A warning the background emitted, and what became of its toast push and system notification. */
+export interface WarningRecord {
+  at: number;
+  trigger: string;
+  event: WarningEvent;
+  title: string;
+  /** YouTube tabs that accepted the toast push; 'off' (setting), 'pending', or `failed: <message>`. */
+  toastTabs: number | string;
+  /** 'shown' (notifications.create resolved), 'off' (setting), 'pending', or `failed: <message>`. */
+  notification: string;
+}
+
+/** The warning check of the last evaluation: why a warning did or did not fire. */
+export interface WarningCheck {
+  at: number;
+  trigger: string;
+  phase: StatusSnapshot['phase'];
+  effectiveMs: number;
+  /** Warnings could fire (not blocked and a tab was watched within MAX_GAP). */
+  watching: boolean;
+  thresholdsMs: number[];
+  /** Ledger AFTER the check (fired thresholds and the time left it saw). */
+  ledger: WarningLedger;
+  emitted: number;
+}
+
 /** Answer of `dev:rules` (bridge command `rules`): what the background is enforcing right now. */
 export interface DevRulesInfo {
   /** `CODE_REVISION` of the running background. */
@@ -127,6 +153,12 @@ export interface DevRulesInfo {
   lastPhase: StatusSnapshot['phase'] | null;
   errors: { what: string; message: string; at: number }[];
   evaluations: number;
+  /** Most recent warnings emitted (newest last) with the outcome of their toast push and notification. */
+  warningLog: WarningRecord[];
+  /** The warning check of the last evaluation (time left, whether a tab counted as watched, the ledger). */
+  lastWarningCheck: WarningCheck | null;
+  /** `chrome.notifications.getPermissionLevel()` (macOS-level settings are not visible to the extension). */
+  notificationPermission: string;
   /** Real fire time of the wake alarm (null when none). */
   wakeAlarmAt: number | null;
 }

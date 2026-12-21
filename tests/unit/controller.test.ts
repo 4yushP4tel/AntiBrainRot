@@ -103,7 +103,7 @@ describe('controller: effects', () => {
   it('syncs DNR with the real blocked flag and schedules the wake alarm', async () => {
     const { controller, deps } = setup();
     await controller.getStatus();
-    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: false, hideShorts: true });
+    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: false, hideShorts: true, blockedUrl: 'chrome-extension://x/blocked.html' });
     expect(deps.scheduleWake).toHaveBeenLastCalledWith(new Date(2027, 0, 11).getTime()); // next local midnight
 
     const settings = defaultSettings();
@@ -113,7 +113,7 @@ describe('controller: effects', () => {
     await fakeBrowser.storage.local.set({ [SETTINGS_STORAGE_KEY]: settings, [USAGE_STORAGE_KEY]: { ...state, dailyUsedMs: M } });
     const blocked = await controller.getStatus();
     expect(blocked.phase).toBe('blocked');
-    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: true, hideShorts: false });
+    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: true, hideShorts: false, blockedUrl: 'chrome-extension://x/blocked.html' });
   });
 
   it('pushes status/config only when they change, not on every beat', async () => {
@@ -188,6 +188,63 @@ describe('controller: effects', () => {
     // 5 min threshold already crossed at the first beat (2 min left), then the 1 min threshold.
     expect(warnings.map((w) => w.toast.title)).toEqual(['2 minutes left in this session', '1 minute left in this session']);
     expect(warnings[1]?.toast).toEqual({ title: '1 minute left in this session', body: 'Then YouTube takes a 10m 00s break.', level: 'warn' });
+  });
+
+  it('warns again in the next session even when the session cap equals a threshold (60 s cap, 1 min warning)', async () => {
+    const { controller, tabs } = setup();
+    await controller.saveSettings({ limits: { sessionLimitMs: M, cooldownMs: 10 * M } });
+    await watchFor(controller, 5); // 60 s used: warned at the start (60 s left), then blocked
+    expect((await controller.getStatus()).phase).toBe('blocked');
+    clock += 10 * M; // the cooldown ends
+    await watchFor(controller, 1); // the new session starts at exactly 60 s left
+    const titles = tabs.filter((p) => p.type === 'warning').map((p) => (p as Extract<BackgroundPush, { type: 'warning' }>).toast.title);
+    expect(titles).toEqual(['1 minute left in this session', '1 minute left in this session']);
+  });
+
+  it('records emitted warnings and the outcome of their toast push and notification (dev diagnostics)', async () => {
+    const { controller, deps } = setup();
+    deps.pushToTabs.mockImplementation(async () => 2 as never);
+    deps.showNotification.mockImplementationOnce(async () => {
+      throw new Error('notifications are off');
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await controller.saveSettings({ limits: { dailyLimitMs: 6 * M } });
+    await watchFor(controller, 4);
+    const { warningLog, lastWarningCheck } = controller.diagnostics();
+    expect(warningLog).toEqual([
+      {
+        at: expect.any(Number),
+        trigger: 'heartbeat:interval',
+        event: { thresholdMs: 5 * M, limitingKind: 'daily', remainingMs: 5 * M },
+        title: '5 minutes of YouTube left today',
+        toastTabs: 2,
+        notification: 'failed: notifications are off',
+      },
+    ]);
+    expect(lastWarningCheck).toEqual({
+      at: clock,
+      trigger: 'heartbeat:interval',
+      phase: 'ok',
+      effectiveMs: 5 * M,
+      watching: true,
+      thresholdsMs: [5 * M, M],
+      ledger: { firedMs: [5 * M], lastLeftMs: 5 * M },
+      emitted: 1,
+    });
+    vi.restoreAllMocks();
+  });
+
+  it('records a warning whose toast is off and whose notification was shown', async () => {
+    const { controller } = setup();
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await controller.saveSettings({
+      limits: { dailyLimitMs: 6 * M },
+      warnings: { thresholdsMs: [5 * M], inPageToast: false, systemNotification: true },
+    });
+    await watchFor(controller, 4);
+    expect(controller.diagnostics().warningLog.map((r) => [r.toastTabs, r.notification])).toEqual([['off', 'shown']]);
+    vi.restoreAllMocks();
   });
 
   it('enforces the block once per transition to blocked (not on every evaluation while blocked)', async () => {
@@ -365,10 +422,10 @@ describe('controller: stamps and the read-only status', () => {
       clock += 15 * S;
       await controller.heartbeat(1, true, 'interval');
     }
-    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: true, hideShorts: true });
+    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: true, hideShorts: true, blockedUrl: 'chrome-extension://x/blocked.html' });
     clock += M; // cooldown over, but no alarm ran
     expect((await controller.getStatus()).phase).toBe('ok');
-    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: false, hideShorts: true });
+    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: false, hideShorts: true, blockedUrl: 'chrome-extension://x/blocked.html' });
   });
 });
 

@@ -9,6 +9,10 @@
 // - `guardNavigation`: the `tabs.onUpdated` fallback for navigations DNR did not catch (bfcache, YouTube's
 //   own service worker, SPA navigations in a tab whose content script is gone).
 //
+// Every path re-checks the CURRENT status first (`stillBlocked`, a fresh read-only evaluation): work queued
+// behind other pushes may run after the block was lifted, and a tab is only ever sent to the blocked page
+// while a limit is active right now. A tab whose URL we cannot see is never navigated.
+//
 // No `tabs` permission is needed: `tabs.query({ url })` and `tab.url` / `changeInfo.url` are available
 // for URLs covered by the host permissions, and `tabs.update` to the extension's own page needs no
 // permission at all (verified in tests/e2e/blocking.spec.ts).
@@ -54,7 +58,11 @@ async function blockableTabs(api: Pick<EnforceApi, 'queryTabs'>): Promise<(TabIn
   return tabs.filter((t): t is TabInfo & { id: number } => typeof t.id === 'number');
 }
 
-async function redirect(api: Pick<EnforceApi, 'updateTab'>, tabId: number, blockedUrl: string, from?: string) {
+/** Where a tab is (or is going): the only URL a redirect may remember as `?from=`. */
+const tabUrl = (tab: TabInfo): string | undefined => (isBlockableUrl(tab.url) ? tab.url : tab.pendingUrl);
+
+async function redirect(api: Pick<EnforceApi, 'updateTab'>, tabId: number, blockedUrl: string, from: string | undefined) {
+  if (!isBlockableUrl(from)) return false; // never navigate a tab we cannot see is on a blocked domain
   try {
     await api.updateTab(tabId, blockedPageUrl(blockedUrl, from));
     return true;
@@ -63,13 +71,18 @@ async function redirect(api: Pick<EnforceApi, 'updateTab'>, tabId: number, block
   }
 }
 
-/** Sends `push` to every tab on a blocked domain; the ones that do not acknowledge are navigated away. */
+/**
+ * Sends `push` to every tab on a blocked domain; the ones that do not acknowledge are navigated away. Does
+ * nothing unless `stillBlocked()` (checked first, and again before each `tabs.update`) says blocked.
+ */
 export async function blockOpenTabs(
   push: BlockPush,
   blockedUrl: string,
+  stillBlocked: () => Promise<boolean>,
   api: EnforceApi = chromeEnforceApi,
 ): Promise<BlockOutcome> {
   const outcome: BlockOutcome = { acked: [], redirected: [] };
+  if (!(await stillBlocked())) return outcome;
   await Promise.all(
     (await blockableTabs(api)).map(async (tab) => {
       let reply: unknown;
@@ -79,7 +92,7 @@ export async function blockOpenTabs(
         reply = undefined; // no (live) content script
       }
       if (isBlockAck(reply)) outcome.acked.push(tab.id);
-      else if (await redirect(api, tab.id, blockedUrl, tab.url)) outcome.redirected.push(tab.id);
+      else if ((await stillBlocked()) && (await redirect(api, tab.id, blockedUrl, tabUrl(tab)))) outcome.redirected.push(tab.id);
     }),
   );
   outcome.acked.sort((a, b) => a - b);
@@ -87,12 +100,20 @@ export async function blockOpenTabs(
   return outcome;
 }
 
-/** Navigates every tab still on a blocked domain to the blocked page. Resolves with their ids. */
-export async function redirectRemainingTabs(blockedUrl: string, api: EnforceApi = chromeEnforceApi): Promise<number[]> {
+/**
+ * Navigates every tab still on a blocked domain to the blocked page, if `stillBlocked()` (checked before
+ * each tab) says blocked. Resolves with their ids.
+ */
+export async function redirectRemainingTabs(
+  blockedUrl: string,
+  stillBlocked: () => Promise<boolean>,
+  api: EnforceApi = chromeEnforceApi,
+): Promise<number[]> {
   const ids: number[] = [];
   for (const tab of await blockableTabs(api)) {
     // Only tabs we can see are on a blocked domain (a tab whose url is hidden from us is left alone).
-    if (isBlockableUrl(tab.url) && (await redirect(api, tab.id, blockedUrl, tab.url))) ids.push(tab.id);
+    if (!(await stillBlocked())) break;
+    if (await redirect(api, tab.id, blockedUrl, tabUrl(tab))) ids.push(tab.id);
   }
   return ids;
 }

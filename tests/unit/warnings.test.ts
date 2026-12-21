@@ -11,7 +11,7 @@ const ledger = (firedMs: number[] = []): WarningLedger => deepFreeze({ firedMs }
 
 describe('dueWarnings', () => {
   it('fires nothing above every threshold', () => {
-    expect(dueWarnings(ledger(), rem(6 * M), TH)).toEqual({ ledger: ledger(), events: [] });
+    expect(dueWarnings(ledger(), rem(6 * M), TH)).toEqual({ ledger: { firedMs: [], lastLeftMs: 6 * M }, events: [] });
   });
 
   it('fires each threshold once while the time left keeps falling', () => {
@@ -43,7 +43,7 @@ describe('dueWarnings', () => {
     const fired = ledger([5 * M, M]);
     // 3 min left (e.g. a limit was raised a little): the 1-min warning re-arms, the 5-min one stays fired.
     const out = dueWarnings(fired, rem(3 * M), TH);
-    expect(out).toEqual({ ledger: { firedMs: [5 * M] }, events: [] });
+    expect(out).toEqual({ ledger: { firedMs: [5 * M], lastLeftMs: 3 * M }, events: [] });
     // Fully re-armed after a new day/session, then fires again when crossed.
     expect(dueWarnings(fired, rem(30 * M), TH).ledger.firedMs).toEqual([]);
     expect(dueWarnings(ledger([]), rem(5 * M), TH).events).toHaveLength(1);
@@ -55,12 +55,34 @@ describe('dueWarnings', () => {
 
   it('fires nothing at 0 left (that is a block) but keeps crossed thresholds fired', () => {
     const out = dueWarnings(ledger([5 * M]), rem(0), TH);
-    expect(out).toEqual({ ledger: { firedMs: [5 * M] }, events: [] });
+    expect(out).toEqual({ ledger: { firedMs: [5 * M], lastLeftMs: 0 }, events: [] });
   });
 
   it('does not fire (but still re-arms) when firing is not allowed', () => {
     const out = dueWarnings(ledger([M]), rem(4 * M), TH, false);
-    expect(out).toEqual({ ledger: { firedMs: [] }, events: [] });
+    expect(out).toEqual({ ledger: { firedMs: [], lastLeftMs: 4 * M }, events: [] });
+  });
+
+  it('re-arms every threshold when the time left grew (a 60 s session starts AT the 1-minute threshold)', () => {
+    // The last session ended in a cooldown: both thresholds fired, 0 left.
+    const blocked = deepFreeze(dueWarnings(ledger([5 * M, M]), rem(0, 'session'), TH).ledger);
+    expect(blocked).toEqual({ firedMs: [5 * M, M], lastLeftMs: 0 });
+    // New session with a 60 s cap: 60 s left is not ABOVE the 1-minute threshold, but it grew from 0.
+    const fresh = dueWarnings(blocked, rem(M, 'session'), TH);
+    expect(fresh.events).toEqual([{ thresholdMs: M, limitingKind: 'session', remainingMs: M }]);
+    // A dev setUsage jump further down crosses nothing new (already warned this session).
+    expect(dueWarnings(deepFreeze(fresh.ledger), rem(10 * S, 'session'), TH).events).toEqual([]);
+  });
+
+  it('re-arms on growth even while firing is not allowed, then fires on the next allowed check', () => {
+    const quiet = dueWarnings(deepFreeze({ firedMs: [M], lastLeftMs: 0 }), rem(M), TH, false);
+    expect(quiet).toEqual({ ledger: { firedMs: [], lastLeftMs: M }, events: [] });
+    expect(dueWarnings(deepFreeze(quiet.ledger), rem(50 * S), TH).events).toHaveLength(1);
+  });
+
+  it('does not re-arm when the time left only fell (ledger from an older build has no lastLeftMs)', () => {
+    expect(dueWarnings(ledger([5 * M, M]), rem(30 * S), TH).events).toEqual([]);
+    expect(dueWarnings(deepFreeze({ firedMs: [5 * M, M], lastLeftMs: 40 * S }), rem(30 * S), TH).events).toEqual([]);
   });
 
   it('handles no thresholds', () => {

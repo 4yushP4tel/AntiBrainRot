@@ -57,6 +57,7 @@ export function sanitizeUsageState(raw: unknown, now: number): UsageState {
 
   const w = isObject(raw.warnings) ? raw.warnings : {};
   const firedMs = Array.isArray(w.firedMs) ? w.firedMs.filter((v): v is number => isDuration(v) && v > 0) : [];
+  const warnings: UsageState['warnings'] = isDuration(w.lastLeftMs) ? { firedMs, lastLeftMs: w.lastLeftMs } : { firedMs };
 
   return {
     schemaVersion: 1,
@@ -67,6 +68,6 @@ export function sanitizeUsageState(raw: unknown, now: number): UsageState {
     visibleTabs,
     lastAccrualAt: timeOrNull(raw.lastAccrualAt),
     lastSeenNow: isTime(raw.lastSeenNow) ? raw.lastSeenNow : base.lastSeenNow,
-    warnings: { firedMs },
+    warnings,
   };
 }

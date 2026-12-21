@@ -100,7 +100,7 @@ export function evaluate(
   const cooldownEnd = status.block?.cooldownEndsAt ?? null;
   const nextWakeAt = cooldownEnd === null ? next.dayResetsAt : Math.min(next.dayResetsAt, cooldownEnd);
 
-  return { state: next, status, warnings: due.events, nextWakeAt };
+  return { state: next, status, warnings: due.events, watching, nextWakeAt };
 }
 
 /**

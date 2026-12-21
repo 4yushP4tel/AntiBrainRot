@@ -18,7 +18,7 @@ const copyState = (s: UsageState): UsageState => ({
   ...s,
   session: { ...s.session },
   visibleTabs: { ...s.visibleTabs },
-  warnings: { firedMs: [...s.warnings.firedMs] },
+  warnings: { ...s.warnings, firedMs: [...s.warnings.firedMs] },
 });
 
 /** `used` has reached `limit` (NaN counts as reached, so corruption fails closed). */

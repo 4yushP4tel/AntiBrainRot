@@ -66,6 +66,23 @@ describe('returnUrlFromSearch', () => {
     expect(returnUrlFromSearch('?from=https%3A%2F%2Fyoutu.be%2Fabc')).toBe('https://youtu.be/abc');
   });
 
+  it('reads the raw form the DNR redirect writes (everything after ?from=, its own ? and & included)', () => {
+    expect(returnUrlFromSearch('?from=https://www.youtube.com/results?search_query=chess&sp=x')).toBe(
+      'https://www.youtube.com/results?search_query=chess&sp=x',
+    );
+    expect(returnUrlFromSearch('?from=https://youtu.be/abc?t=5')).toBe('https://youtu.be/abc?t=5');
+    expect(returnUrlFromSearch('?from=http://m.youtube.com/watch?v=a%20b')).toBe('http://m.youtube.com/watch?v=a%20b');
+  });
+
+  it.each([
+    '?from=https://evil.com/?u=https://www.youtube.com/',
+    '?from=https://www.youtube.com.evil.com/',
+    '?from=javascript:alert(1)//https://www.youtube.com/',
+    '?x=1&from=https://evil.com/',
+  ])('rejects the raw form %s', (search) => {
+    expect(returnUrlFromSearch(search)).toBeNull();
+  });
+
   it.each([
     '',
     '?',

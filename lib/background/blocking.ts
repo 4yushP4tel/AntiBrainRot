@@ -19,6 +19,8 @@ export const RULE_IDS = Object.freeze({
 export interface RuleInputs {
   /** A limit is active: top-level YouTube page loads go to the blocked page (embeds keep working). */
   blocked: boolean;
+  /** Absolute URL of the blocked page (`runtime.getURL(BLOCKED_PAGE_PATH)`). */
+  blockedUrl: string;
   /** `settings.hide.shorts`. */
   hideShorts: boolean;
 }
@@ -39,25 +41,31 @@ function shortsRedirectRule(): DnrRule {
 /** Path of the page every blocked YouTube page load is redirected to. */
 export const BLOCKED_PAGE_PATH = '/blocked.html';
 
+/** Matches the whole URL of any http(s) page load (RE2; `\0` in the substitution is the full URL). */
+export const BLOCK_REGEX = '^https?://.*';
+
 /**
  * Every top-level page load on youtube.com, youtu.be or youtube-nocookie.com (`requestDomains` also
- * matches every subdomain, e.g. www., m., music.) → the extension's blocked page. Priority 2, above the
- * Shorts rule.
+ * matches every subdomain, e.g. www., m., music.) → the extension's blocked page, with the URL the tab
+ * was loading as `?from=` (unencoded: the blocked page reads everything after `?from=`). Knowing it lets
+ * the blocked page send the tab straight back if a fresh check says nothing is blocked (a rule left behind
+ * by a block that expired while the worker was not running, e.g. during an extension reload). Priority 2,
+ * above the Shorts rule.
  */
-function blockMainFrameRule(): DnrRule {
+function blockMainFrameRule(blockedUrl: string): DnrRule {
   return {
     id: RULE_IDS.blockMainFrame,
     priority: 2,
-    action: { type: 'redirect', redirect: { extensionPath: BLOCKED_PAGE_PATH } },
-    condition: { requestDomains: [...BLOCKED_DOMAINS], resourceTypes: ['main_frame'] },
+    action: { type: 'redirect', redirect: { regexSubstitution: `${blockedUrl}?from=\\0` } },
+    condition: { regexFilter: BLOCK_REGEX, requestDomains: [...BLOCKED_DOMAINS], resourceTypes: ['main_frame'] },
   };
 }
 
 /** The dynamic rules that should be installed for the given state, sorted by id. */
-export function buildRules({ blocked, hideShorts }: RuleInputs): DnrRule[] {
+export function buildRules({ blocked, hideShorts, blockedUrl }: RuleInputs): DnrRule[] {
   const rules: DnrRule[] = [];
   // Only top-level page loads: YouTube embedded in other sites (sub_frame) is never blocked or counted.
-  if (blocked) rules.push(blockMainFrameRule());
+  if (blocked) rules.push(blockMainFrameRule(blockedUrl));
   // While blocked the Shorts redirect is pointless (every YouTube page load goes to the blocked page), so
   // it is only installed when not blocked; it comes back on unblock if Shorts are still hidden.
   else if (hideShorts) rules.push(shortsRedirectRule());

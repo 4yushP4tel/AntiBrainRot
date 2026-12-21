@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserContext, Page, Worker } from '@playwright/test';
 import { EXTENSION_DIR, expect, test, type ChromeApi } from './fixtures';
-import { advanceClock, fireAlarms, getState, resetState, setLimits, setUsage } from './helpers/sw';
+import { advanceClock, fireAlarms, getState, resetState, restartWorker, setLimits, setUsage } from './helpers/sw';
 import { dynamicRules, HOST_URL, serveYouTube, type YouTubeServer } from './helpers/youtube';
 
 const YT = 'https://www.youtube.com';
@@ -92,16 +92,30 @@ test('while blocked every way to YouTube ends on the blocked page', async ({ con
   const rules = await dynamicRules(serviceWorker);
   expect(rules.find((r) => r.id === 1)).toMatchObject({
     priority: 2,
-    action: { type: 'redirect', redirect: { extensionPath: '/blocked.html' } },
-    condition: { requestDomains: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'], resourceTypes: ['main_frame'] },
+    action: { type: 'redirect', redirect: { regexSubstitution: `chrome-extension://${extensionId}/blocked.html?from=\\0` } },
+    condition: {
+      regexFilter: '^https?://.*',
+      requestDomains: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'],
+      resourceTypes: ['main_frame'],
+    },
   });
   const page = await context.newPage();
 
   // Typed / bookmarked URLs, including subdomains (requestDomains matches every subdomain) and youtu.be.
-  for (const url of [`${YT}/`, `${YT}/watch?v=x`, 'https://youtube.com/', 'https://m.youtube.com/', 'https://music.youtube.com/', 'https://youtu.be/abc']) {
+  // The redirect keeps the URL the tab was loading as ?from= (raw), and the return link uses it.
+  for (const url of [
+    `${YT}/`,
+    `${YT}/watch?v=x&list=y`,
+    'https://youtube.com/',
+    'https://m.youtube.com/',
+    'https://music.youtube.com/',
+    'https://youtu.be/abc?t=5',
+  ]) {
     await go(page, HOST_URL);
     await go(page, url);
     await expect(page, url).toHaveURL(blockedPage(extensionId));
+    expect(page.url(), url).toBe(`chrome-extension://${extensionId}/blocked.html?from=${url}`);
+    await expect(page.getByTestId('return-link')).toHaveAttribute('href', url);
   }
 
   // DNR redirected every one of them before the request left the browser.
@@ -301,6 +315,68 @@ test('raising the daily limit on the options page while blocked unblocks immedia
   await expect(blocked.getByTestId('available')).toBeVisible();
   await go(blocked, `${YT}/watch?v=later`);
   await expect(blocked).toHaveURL(`${YT}/watch?v=later`);
+});
+
+/** Lets the stored block expire WITHOUT any evaluation (as while the extension is being reloaded). */
+async function expireSilently(sw: Worker, byMs: number): Promise<void> {
+  await sw.evaluate(async (ms) => {
+    const { chrome } = globalThis as unknown as { chrome: ChromeApi };
+    const { devClockOffsetMs } = (await chrome.storage.local.get('devClockOffsetMs')) as { devClockOffsetMs?: number };
+    await chrome.storage.local.set({ devClockOffsetMs: (devClockOffsetMs ?? 0) + ms });
+  }, byMs);
+}
+
+test('a block that expired while nothing evaluated: a fresh worker never leaves a YouTube tab on the blocked page', async ({
+  context,
+  serviceWorker,
+  extensionId,
+}) => {
+  test.setTimeout(60_000);
+  // The real-Chrome report: blocked (cooldown), the cooldown expired, the extension was reloaded (new worker,
+  // storage.session cleared). The redirect rule (dynamic rules survive a reload) was still installed.
+  await setLimits(serviceWorker, { sessionLimitMs: 10 * S, cooldownMs: 30 * S, dailyLimitMs: 10 * M });
+  expect((await setUsage(serviceWorker, { sessionUsedMs: 10 * S })).phase).toBe('blocked');
+  await expect.poll(() => ruleIds(serviceWorker)).toEqual([1]);
+  await expireSilently(serviceWorker, 31 * S);
+  await serviceWorker.evaluate(() => (globalThis as unknown as { chrome: ChromeApi }).chrome.storage.session.clear());
+  expect(await ruleIds(serviceWorker)).toEqual([1]); // stale: nothing has evaluated since
+
+  // The worker is gone (reload) and the tab loads YouTube before any evaluation removed the rule.
+  const page = await context.newPage();
+  const landed: string[] = [];
+  page.on('framenavigated', (f) => {
+    if (f === page.mainFrame()) landed.push(f.url());
+  });
+  const sw = await restartWorker(context, extensionId, () => go(page, `${YT}/results?search_query=chess`));
+
+  // The fresh check sends it straight back: it ends on YouTube and stays there.
+  await expect(page).toHaveURL(`${YT}/results?search_query=chess`, { timeout: 10_000 });
+  await expect.poll(() => ruleIds(sw)).toEqual([3]);
+  await page.waitForTimeout(4_000);
+  expect(page.url()).toBe(`${YT}/results?search_query=chess`);
+  expect((await getState(sw)).status.phase).toBe('ok');
+  // Any stop on the blocked page carried ?from= (never a bare blocked.html).
+  for (const url of landed.filter((u) => u.startsWith(`chrome-extension://${extensionId}/`))) {
+    expect(url).toContain('blocked.html?from=https://www.youtube.com/results?search_query=chess');
+  }
+
+  // Another YouTube tab opened now and a reload of this one stay put (the rule is gone).
+  const other = await open(context, `${YT}/watch?v=after`);
+  await page.reload();
+  await page.waitForTimeout(3_000);
+  expect(other.url()).toBe(`${YT}/watch?v=after`);
+  expect(page.url()).toBe(`${YT}/results?search_query=chess`);
+});
+
+test('a block push that arrives after the block was lifted moves no tab', async ({ context, serviceWorker }) => {
+  const page = await open(context, `${YT}/watch?v=a`);
+  await expect.poll(() => visibleTabCount(serviceWorker)).toBe(1);
+  // Blocked and unblocked again before the queued block push and the sweep run.
+  await setLimits(serviceWorker, { dailyLimitMs: M });
+  await Promise.all([setUsage(serviceWorker, { dailyUsedMs: M }), setLimits(serviceWorker, { dailyLimitMs: 10 * M })]);
+  expect((await getState(serviceWorker)).status.phase).toBe('ok');
+  await page.waitForTimeout(4_000); // past SWEEP_DELAY_MS
+  expect(page.url()).toBe(`${YT}/watch?v=a`);
 });
 
 test('a malicious ?from= is never linked', async ({ context, serviceWorker, extensionId }) => {

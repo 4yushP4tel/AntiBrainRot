@@ -52,12 +52,18 @@ export function blockedPageUrl(blockedUrl: string, from?: string | null): string
   return isBlockableUrl(from) ? `${blockedUrl}?from=${encodeURIComponent(from as string)}` : blockedUrl;
 }
 
+/** Prefix of the blocked page's query when the DNR rule put the original URL there unencoded. */
+const RAW_FROM = /^\?from=(https?:\/\/.*)$/i;
+
 /**
- * The URL the blocked page may link back to: the `from` query parameter of `search`, only when it is an
- * http(s) URL on a blocked domain (never `javascript:`, another site, or anything malformed). Null otherwise.
+ * The URL the blocked page may link back to: `?from=` of `search`, only when it is an http(s) URL on a
+ * blocked domain (never `javascript:`, another site, or anything malformed). Null otherwise. Two forms:
+ * percent-encoded (`blockedPageUrl`: content script and `tabs.update`) and raw (the DNR redirect's
+ * `?from=\0`, where everything after `?from=` is the URL, its own `&` and `?` included).
  */
 export function returnUrlFromSearch(search: string): string | null {
-  const from = new URLSearchParams(search).get('from');
+  const raw = RAW_FROM.exec(search)?.[1];
+  const from = raw ?? new URLSearchParams(search).get('from');
   if (!from || !isBlockableUrl(from)) return null;
   return new URL(from).href;
 }

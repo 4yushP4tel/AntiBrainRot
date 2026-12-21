@@ -153,3 +153,26 @@ export function bridge(page: Page, data: Record<string, unknown>): Promise<{ ok:
     data,
   );
 }
+
+/**
+ * Where the toast host is on screen (null when there is none): its box, the viewport size and whether it
+ * is in the top layer. The host itself is the fixed box, so its rect IS the toast as rendered.
+ */
+export function toastBox(page: Page) {
+  return page.evaluate(() => {
+    const host = document.querySelector('[data-abr-toast]');
+    if (!host) return null;
+    const r = host.getBoundingClientRect();
+    const css = getComputedStyle(host);
+    return {
+      x: r.x,
+      y: r.y,
+      width: r.width,
+      height: r.height,
+      viewport: { width: innerWidth, height: innerHeight },
+      position: css.position,
+      zIndex: css.zIndex,
+      topLayer: host.matches(':popover-open'),
+    };
+  });
+}

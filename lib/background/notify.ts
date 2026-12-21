@@ -15,6 +15,8 @@ export interface TabInfo {
   id?: number;
   /** Present for tabs on a URL covered by the host permissions. */
   url?: string;
+  /** The URL a tab is navigating to (same visibility rule as `url`). */
+  pendingUrl?: string;
   status?: string;
   discarded?: boolean;
 }
@@ -88,13 +90,31 @@ export const WARNING_NOTIFICATION_ID = 'abr-warning';
 
 export interface NotificationsApi {
   create(id: string, options: { type: 'basic'; iconUrl: string; title: string; message: string; priority?: number }): Promise<unknown>;
+  clear(id: string): Promise<unknown>;
 }
 
-/** Shows a warning as a system notification: text only, no buttons (there is never "more time"). */
-export function showWarningNotification(
+/**
+ * Shows a warning as a system notification: text only, no buttons (there is never "more time"). The
+ * previous warning is cleared first: `create` with an id that still exists only UPDATES that notification,
+ * which macOS does not show again as a banner.
+ */
+export async function showWarningNotification(
   toast: ToastPayload,
   api: NotificationsApi = browser.notifications as unknown as NotificationsApi,
   iconUrl: string = browser.runtime.getURL('/icon/128.png'),
 ): Promise<unknown> {
+  await api.clear(WARNING_NOTIFICATION_ID).catch(() => undefined);
   return api.create(WARNING_NOTIFICATION_ID, { type: 'basic', iconUrl, title: toast.title, message: toast.body, priority: 1 });
+}
+
+/** `notifications.getPermissionLevel()`: 'granted' or 'denied' (Chrome's own setting, not the OS one). */
+export function notificationPermissionLevel(): Promise<string> {
+  return new Promise((resolve) => {
+    try {
+      const api = browser.notifications as unknown as { getPermissionLevel(callback: (level: string) => void): void };
+      api.getPermissionLevel((level) => resolve(String(level)));
+    } catch (error) {
+      resolve(`unknown: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
 }

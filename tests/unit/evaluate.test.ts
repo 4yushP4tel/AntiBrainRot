@@ -243,7 +243,7 @@ describe('evaluate: warnings', () => {
     const idle = state({ dailyUsedMs: 58 * M });
     const r = evaluate(idle, DEFAULT_SETTINGS, 'production', T0);
     expect(r.warnings).toEqual([]);
-    expect(r.state.warnings).toEqual({ firedMs: [] });
+    expect(r.state.warnings.firedMs).toEqual([]);
 
     const blocked = state({
       dailyUsedMs: 60 * M,

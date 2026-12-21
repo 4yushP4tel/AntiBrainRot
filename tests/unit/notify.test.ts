@@ -88,8 +88,19 @@ describe('notify', () => {
 
 describe('showWarningNotification', () => {
   it('creates one replaceable basic notification with the brain icon and no buttons', async () => {
-    const create = vi.fn(async () => 'id');
-    await showWarningNotification({ title: 'T', body: 'B', level: 'warn' }, { create }, 'chrome-extension://x/icon/128.png');
+    const calls: string[] = [];
+    const create = vi.fn(async () => {
+      calls.push('create');
+      return 'id';
+    });
+    const clear = vi.fn(async () => {
+      calls.push('clear');
+      return true;
+    });
+    await showWarningNotification({ title: 'T', body: 'B', level: 'warn' }, { create, clear }, 'chrome-extension://x/icon/128.png');
+    // The previous warning is cleared first, so macOS shows the new one as a banner again.
+    expect(calls).toEqual(['clear', 'create']);
+    expect(clear).toHaveBeenCalledWith(WARNING_NOTIFICATION_ID);
     expect(create).toHaveBeenCalledWith(WARNING_NOTIFICATION_ID, {
       type: 'basic',
       iconUrl: 'chrome-extension://x/icon/128.png',
@@ -97,5 +108,14 @@ describe('showWarningNotification', () => {
       message: 'B',
       priority: 1,
     });
+  });
+
+  it('still creates the notification when clearing the old one fails', async () => {
+    const create = vi.fn(async () => 'id');
+    const clear = vi.fn(async () => {
+      throw new Error('no such notification');
+    });
+    await showWarningNotification({ title: 'T', body: 'B', level: 'warn' }, { create, clear }, 'icon.png');
+    expect(create).toHaveBeenCalledTimes(1);
   });
 });

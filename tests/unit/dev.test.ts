@@ -26,7 +26,8 @@ function setup() {
     enforceBlock: async () => 0,
     showNotification: async () => undefined,
   });
-  const deps: DevDeps = { controller, store, flavor: 'e2e', wakeAlarmAt: async () => 123, reload: vi.fn(), reviveTabs: vi.fn(async () => [7]), dynamicRules: async () => [{ id: 3 }] };
+  const deps: DevDeps = { controller, store, flavor: 'e2e', wakeAlarmAt: async () => 123, reload: vi.fn(), reviveTabs: vi.fn(async () => [7]),
+    notificationPermission: async () => 'granted', dynamicRules: async () => [{ id: 3 }] };
   return { deps, handle: createDevHandler(deps), hook: createTestHook(deps), store };
 }
 
@@ -97,7 +98,8 @@ describe('dev commands', () => {
       enforceBlock: async () => 0,
       showNotification: async () => undefined,
     });
-    const hook = createTestHook({ controller, store, flavor: 'e2e', wakeAlarmAt: async () => null, reload: vi.fn(), reviveTabs: vi.fn(async () => []), dynamicRules: async () => [] });
+    const hook = createTestHook({ controller, store, flavor: 'e2e', wakeAlarmAt: async () => null, reload: vi.fn(), reviveTabs: vi.fn(async () => []),
+      notificationPermission: async () => 'granted', dynamicRules: async () => [] });
     await hook.reset();
     await hook.advanceClock(M);
     await hook.reset();
@@ -117,6 +119,9 @@ describe('dev commands', () => {
       errors: [],
       evaluations: expect.any(Number),
       wakeAlarmAt: 123,
+      notificationPermission: 'granted',
+      warningLog: [],
+      lastWarningCheck: expect.objectContaining({ phase: 'blocked', watching: false, emitted: 0 }),
     });
     expect(await handle({ type: 'dev:rules' })).toEqual(info);
   });

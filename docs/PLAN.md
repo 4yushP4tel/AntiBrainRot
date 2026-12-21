@@ -136,7 +136,7 @@ setting the system clock forward (no trusted time source; clock set back and tim
 | 2 | `types/*` + `lib/core/*` | Done (116 unit tests, 100% statement/branch coverage on `lib/core`; review fixes: TZ-safe rollover, clock-back rebase, NaN fail-closed, warning re-arm, exact-allow-list prod check) |
 | 3 | Selectors, `hide.css`, flags, Shorts redirect | Done (real Chrome verified 2026-12-20) (fail-closed `hide.css`, `lib/content/{flags,shorts}.ts`, DNR Shorts rule id 3 in `lib/background/blocking.ts`; 173 unit tests, 12 e2e; selectors in `docs/SELECTORS.md`) |
 | 4 | Background store/clock/router, heartbeat, alarms, dev hooks | Done (`lib/background/{store,clock,router,controller,alarms,notify,dev}.ts`, `lib/content/{heartbeat,dev-bridge}.ts`, read-only popup; content script gets settings only by message; probes: `storage.local.setAccessLevel(TRUSTED_CONTEXTS)` works, `tabs.query({url})` works with host permissions only, headless Chromium cannot hide a tab (hidden-tab rule unit-tested), pagehide beat is lost on cross-process navigations (harmless, stale entry expires after MAX_GAP); 262 unit tests, 20 e2e) |
-| 5 | Warnings + blocking | Automated done, awaiting real-Chrome re-check after the robustness fix (`lib/content/{toast,block}.ts`, `lib/background/enforce.ts`, block rule 1 in `lib/background/blocking.ts` (embeds never blocked), `lib/shared/{status-text,blocked-view,revision}.ts`, blocked page, popup block reason, dev bridge `rules`; `blocked.html` web-accessible to `<all_urls>`; 386 unit tests, 39 e2e; probes and the real-Chrome failure analysis below) |
+| 5 | Warnings + blocking | Automated done, awaiting real-Chrome re-check after the false-redirect and warning fix (revision `step5.2`; `lib/content/{toast,block}.ts`, `lib/background/enforce.ts`, block rule 1 in `lib/background/blocking.ts` (embeds never blocked), `lib/shared/{status-text,blocked-view,revision}.ts`, blocked page, popup block reason, dev bridge `rules` with warning diagnostics; `blocked.html` web-accessible to `<all_urls>`; 407 unit tests, 43 e2e; probes and the real-Chrome failure analyses below) |
 | 6 | Options page + popup | Not started |
 | 7 | Scripts, CI, TESTING/PRIVACY docs, README | Not started (minimal `start`/`launch`/`dev:real` scripts exist from Step 1; `docs/HOW_TO.md` written early, replaces RUNNING/DEPLOYMENT) |
 | 8 | `docs/main.md` + `docs/architecture.html` | Not started |
@@ -198,7 +198,9 @@ All rules live in pure functions (`now` is always a parameter); the background o
 | Does the DNR redirect apply to navigations started from another site? | **Only if `blocked.html` is web-accessible to that site.** A link click or `window.open` on example.com while blocked is matched by rule 1, but Chrome refuses a redirect to an extension resource whose `web_accessible_resources.matches` do not cover the initiator: the tab shows Chrome's "blocked by an extension" error page (`chrome-error://chromewebdata/`). YouTube still never loads (no request reaches the network), but our blocked page is not shown, and `tabs.onUpdated` sees no URL for that error page, so the guard cannot fix it. Verified on a scratch copy of the e2e build: with `matches: ['<all_urls>']` for `blocked.html` (with or without `use_dynamic_url`) the same clicks land on `blocked.html` and the whole blocking/warnings suite passes. **Applied (user-approved):** `wxt.config.ts` makes `blocked.html` web-accessible to `<all_urls>` (exactly that, checked by `scripts/check-prod-bundle.mjs`), and cross-site links now land on the blocked page (`tests/e2e/blocking.spec.ts`). Cost: any site can detect that the extension is installed by probing `chrome-extension://<id>/blocked.html`. |
 | `tabs.update` without the `tabs` permission | **Works.** The e2e build has no `tabs` permission; `tabs.update(tabId, { url: blocked page })` moves tabs that cannot answer the block push (top-level youtube-nocookie page, DNR gaps via the `tabs.onUpdated` guard). `tabs.query({ url })` returns `tab.url` and `tabs.onUpdated` gives `changeInfo.url` for host-permission URLs only. |
 | `chrome.notifications` in headless Chromium | `notifications.create` works and `notifications.getAll()` lists `abr-warning`. |
-| Closed shadow root in e2e | Playwright locators cannot see into it; `DOM.getDocument({ pierce: true })` over CDP can (`readToast` in `tests/e2e/helpers/youtube.ts`). |
+| Closed shadow root in e2e | Playwright locators cannot see into it; `DOM.getDocument({ pierce: true })` over CDP can (`readToast` in `tests/e2e/helpers/youtube.ts`). The host element itself is visible to the page, so its on-screen box is checked with `getBoundingClientRect` plus a screenshot of the corner (`toastBox`). |
+| DNR redirect that keeps the original URL | **Works.** `regexSubstitution: 'chrome-extension://<id>/blocked.html?from=\0'` with `regexFilter: '^https?://.*'` plus `requestDomains` lands on `blocked.html?from=<full original URL>` (query and `&` included, unencoded) for typed URLs, youtu.be, subdomains and cross-site links. |
+| `runtime.reload()` under Playwright `--load-extension` | Unloads the extension without loading it again, so an extension reload cannot be driven in e2e; it is simulated by letting the block expire without an evaluation, clearing `storage.session` and restarting the worker. |
 
 Step 5 behaviour notes:
 - Embeds are never blocked (user decision): only rule 1 (top-level loads) while blocked; a leftover rule 2 is removed by `syncRules`.
@@ -220,6 +222,32 @@ Step 5 behaviour notes:
   script blocks on any "blocked" answer to its own requests (heartbeat reply, `getStatus` at start and on `pageshow`)
   without the push stamp gate; dev bridge `rules` (non-prod) returns the background `revision`, installed rules, applied
   phase, recent effect errors and the wake alarm, and every bridge reply carries the content script's `contentRevision`.
+- **Real-Chrome re-check, two bugs (fixed 2026-12-20, `fix: avoid false block redirects and show limit warning toast`):**
+  - *False redirect after an extension reload (phase ok):* the tab landed on a bare `blocked.html` (no `?from=`),
+    which only DNR rule 1 produces (`tabs.update` and the content script always add `?from=` for a visible YouTube URL).
+    Dynamic rules survive an extension reload, so a block that expired while nothing evaluated left rule 1 installed;
+    on the new worker, `revive` (orphaned-tab reload, once per `storage.session`, which a reload clears) ran in parallel
+    with the first evaluation and reloaded the YouTube tab before `syncRules` removed the rule. Reproduced in e2e
+    (block expires without an evaluation, `storage.session` cleared, worker restarted, YouTube tab loads): the old build
+    leaves the tab on `blocked.html` with no `?from=`, titled "YouTube available". Fixes: the revive runs only after an
+    evaluation has synced the rules; rule 1 now redirects to `blocked.html?from=<original URL>`; the blocked page sends
+    the tab straight back to `?from=` when its first status says ok (at most once per 10 s, `shouldBounce`); every
+    background path (block push fallback, sweep, guard) re-checks the current status right before moving a tab and
+    never moves a tab whose URL it cannot see (`tab.url`, else `pendingUrl`, always as `?from=`); the content script
+    acts on a pushed block (`block` or `status`) only after a fresh `getStatus` confirms it.
+  - *No warning toast (and no system notification):* the warning ledger re-armed a threshold only once the time left
+    was ABOVE it again. With a 60 s session cap and the 1-minute threshold, the previous run ended in a cooldown
+    (both thresholds fired), and every later session started at exactly 60 s left, so nothing ever re-armed: no
+    warning was emitted at all (hence no toast and no notification), including after the `setUsage` jump. Reproduced
+    in e2e (60 s cap, cooldown, expiry, back to YouTube: the old build never warns again). Fix: the ledger also keeps
+    the time left it last saw (`lastLeftMs`) and re-arms every threshold whenever the time left grew (new session or
+    day, raised limit, a dev `setUsage` that lowers usage). The toast host is now the fixed box itself (bottom right,
+    z-index 2147483647, inline `!important` styles the page cannot override) and enters the top layer as a manual
+    popover (also above a fullscreen player). A system notification first clears the previous one, because
+    `create` with an existing id only updates it and macOS does not show it again. Dev bridge `rules` adds
+    `warningLog` (recent warnings with the toast push result: tabs reached, and the `notifications.create` result or
+    error), `lastWarningCheck` (time left, whether a tab counted as watched, thresholds, ledger) and
+    `notificationPermission` (`notifications.getPermissionLevel()`; macOS settings are not visible to extensions).
 - Fixed: `dev:reset` built the fresh state from a later `wall()` than the evaluation time, so the clock-back rebase put `dayResetsAt` a few ms before midnight (showed "23:59").
 
 ## Probe results (Step 1, 2026-12-20)

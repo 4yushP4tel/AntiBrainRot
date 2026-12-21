@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusSnapshot } from '@/types/state';
 import { computeStatus } from '@/lib/core/evaluate';
-import { blockedView, endClock } from '@/lib/shared/blocked-view';
+import { BOUNCE_GUARD_MS, shouldBounce, blockedView, endClock } from '@/lib/shared/blocked-view';
 import { blockReasonLines, humanTimeLeft, REASON_TEXT, warningToast } from '@/lib/shared/status-text';
 import { fresh, M, S, settingsWith, T0 } from './helpers/core';
 
@@ -109,5 +109,20 @@ describe('blocked view', () => {
     const view = blockedView(status(30 * M, 30 * M), T0 + 21 * M);
     expect(view).toMatchObject({ available: false, countdown: '0s' });
     expect(view.available === false && view.msLeft).toBeLessThan(0);
+  });
+});
+
+describe('shouldBounce (blocked page reached by a stale redirect)', () => {
+  const YT = 'https://www.youtube.com/results?search_query=chess';
+  it('goes back when the first status is ok and the origin is known', () => {
+    expect(shouldBounce({ phase: 'ok' }, YT, null, 1_000)).toBe(true);
+  });
+  it('stays while blocked, or with nowhere to go back to', () => {
+    expect(shouldBounce({ phase: 'blocked' }, YT, null, 1_000)).toBe(false);
+    expect(shouldBounce({ phase: 'ok' }, null, null, 1_000)).toBe(false);
+  });
+  it('bounces at most once per guard window (no redirect loop)', () => {
+    expect(shouldBounce({ phase: 'ok' }, YT, 1_000, 1_000 + BOUNCE_GUARD_MS - 1)).toBe(false);
+    expect(shouldBounce({ phase: 'ok' }, YT, 1_000, 1_000 + BOUNCE_GUARD_MS)).toBe(true);
   });
 });
