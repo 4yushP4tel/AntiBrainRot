@@ -44,3 +44,9 @@ export const REASON_TEXT: Readonly<Record<BlockReason, string>> = Object.freeze(
 export function blockReasonLines(block: Pick<BlockInfo, 'reasons'>): string[] {
   return (['daily', 'cooldown'] as const).filter((r) => block.reasons.includes(r)).map((r) => REASON_TEXT[r]);
 }
+
+/** Share of a limit used, as a whole percentage clamped to 0..100 (for the daily budget progress bars). */
+export function usedPercent(usedMs: number, limitMs: number): number {
+  if (!Number.isFinite(usedMs) || !Number.isFinite(limitMs) || limitMs <= 0 || usedMs <= 0) return 0;
+  return Math.min(100, Math.round((usedMs / limitMs) * 100));
+}

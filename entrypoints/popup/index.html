@@ -3,23 +3,41 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>AntiBrainRot</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <main id="app" aria-live="polite">
-      <h1>AntiBrainRot</h1>
-      <p id="phase" data-testid="phase">Loading...</p>
-      <p class="reason" data-testid="reason" hidden></p>
+    <main id="app">
+      <header class="head">
+        <img src="/icon/48.png" alt="" width="28" height="28" />
+        <h1>AntiBrainRot</h1>
+      </header>
+      <div aria-live="polite">
+        <p id="phase" data-testid="phase">Loading...</p>
+        <p class="reason" data-testid="reason" hidden></p>
+      </div>
+      <div
+        class="meter"
+        role="progressbar"
+        aria-labelledby="daily-used-label"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+        data-testid="daily-meter"
+      >
+        <div class="meter-fill"></div>
+      </div>
       <dl>
-        <dt>Used today</dt>
+        <dt id="daily-used-label">Used today</dt>
         <dd data-testid="daily-used">-</dd>
         <dt>Left today</dt>
         <dd data-testid="daily-left">-</dd>
         <dt>Left this session</dt>
         <dd data-testid="session-left">-</dd>
       </dl>
-      <p id="note" class="note">Limits can be changed on the settings page.</p>
+      <button type="button" class="btn" data-testid="open-settings">Open settings</button>
+      <p class="note">Limits can only be changed on the settings page.</p>
     </main>
     <script type="module" src="./main.ts"></script>
   </body>

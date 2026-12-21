@@ -1,9 +1,10 @@
-// Popup: read-only status (no inputs; limits are changed on the options page only).
+// Popup: read-only status (no inputs; limits are changed on the options page only) and a button that
+// opens the options page.
 import { browser } from 'wxt/browser';
 import type { StatusSnapshot } from '@/types/state';
 import { formatDuration } from '@/lib/core/time';
 import { endClock } from '@/lib/shared/blocked-view';
-import { blockReasonLines } from '@/lib/shared/status-text';
+import { blockReasonLines, usedPercent } from '@/lib/shared/status-text';
 import { createStampGate, isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
 
 const REFRESH_MS = 1_000;
@@ -29,6 +30,14 @@ function render(status: StatusSnapshot): void {
   };
   set('daily-used', `${formatDuration(status.dailyUsedMs)} of ${formatDuration(limits.dailyLimitMs)}`);
   set('daily-left', formatDuration(status.remaining.dailyMs));
+  const percent = usedPercent(status.dailyUsedMs, limits.dailyLimitMs);
+  const meter = field('daily-meter');
+  if (meter) {
+    meter.setAttribute('aria-valuenow', String(percent));
+    meter.setAttribute('aria-valuetext', `${percent}% of the daily budget used`);
+    meter.toggleAttribute('data-full', percent >= 100);
+    (meter.firstElementChild as HTMLElement).style.transform = `scaleX(${percent / 100})`;
+  }
   set('session-left', formatDuration(status.remaining.sessionMs));
 }
 
@@ -47,5 +56,12 @@ browser.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== browser.runtime.id || !isBackgroundPush(message) || message.type !== 'status') return;
   if (statusGate.accept(message.stamp)) render(message.status);
 });
+field('open-settings')?.addEventListener('click', () => {
+  void browser.runtime.openOptionsPage().catch((error: unknown) => {
+    const phase = field('phase');
+    if (phase) phase.textContent = `Could not open the settings (${error instanceof Error ? error.message : String(error)})`;
+  });
+});
+
 void refresh();
 setInterval(() => void refresh(), REFRESH_MS);

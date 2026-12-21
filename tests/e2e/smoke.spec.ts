@@ -15,7 +15,7 @@ test('service worker starts and the extension id is found', async ({ serviceWork
 test('extension pages load', async ({ context, extensionId }) => {
   const page = await context.newPage();
   await page.goto(`chrome-extension://${extensionId}/options.html`);
-  await expect(page.locator('#app')).toContainText('AntiBrainRot options');
+  await expect(page.locator('h1')).toHaveText('AntiBrainRot settings');
   // Not blocked: the blocked page says YouTube is available.
   await page.goto(`chrome-extension://${extensionId}/blocked.html`);
   await expect(page.getByTestId('available')).toHaveText('YouTube is available again');

@@ -3,11 +3,268 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="manifest.open_in_tab" content="true" />
     <title>AntiBrainRot settings</title>
+    <link rel="icon" href="/icon/32.png" />
+    <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <main id="app"></main>
+    <a class="skip-link" href="#limits-h">Skip to settings</a>
+    <header class="page-header">
+      <img class="logo" src="/icon/128.png" alt="" width="48" height="48" />
+      <div>
+        <h1>AntiBrainRot settings</h1>
+        <p class="lede">Changes apply right away, even while YouTube is blocked.</p>
+      </div>
+    </header>
+
+    <main id="app" class="page">
+      <section class="card today" aria-labelledby="today-h" data-testid="today">
+        <div class="card-head">
+          <h2 id="today-h">Today</h2>
+          <span class="badge" data-testid="today-badge" data-phase="loading">Loading</span>
+        </div>
+        <p class="today-phase" data-testid="today-phase" aria-live="polite">Loading status...</p>
+        <ul class="reasons" data-testid="today-reasons" hidden></ul>
+        <div
+          class="meter"
+          role="progressbar"
+          aria-labelledby="today-used-label"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+          data-testid="today-meter"
+        >
+          <div class="meter-fill"></div>
+        </div>
+        <dl class="stats">
+          <div>
+            <dt id="today-used-label">Used today</dt>
+            <dd data-testid="today-used">-</dd>
+          </div>
+          <div>
+            <dt>Left today</dt>
+            <dd data-testid="today-left">-</dd>
+          </div>
+          <div>
+            <dt>This session</dt>
+            <dd data-testid="today-session">-</dd>
+          </div>
+          <div>
+            <dt>Left this session</dt>
+            <dd data-testid="today-session-left">-</dd>
+          </div>
+        </dl>
+        <p class="error-text" data-testid="today-error" role="alert" hidden></p>
+      </section>
+
+      <form id="settings-form" class="settings" novalidate data-testid="settings-form">
+        <section class="card" aria-labelledby="limits-h">
+          <h2 id="limits-h" tabindex="-1">Time limits</h2>
+
+          <div class="field" data-field="dailyLimitMs">
+            <label for="dailyLimitMs">Daily budget</label>
+            <p class="hint" id="dailyLimitMs-hint">Total YouTube time per day. Resets at midnight.</p>
+            <div class="input-row">
+              <input
+                id="dailyLimitMs"
+                name="dailyLimitMs"
+                type="number"
+                inputmode="numeric"
+                min="1"
+                step="1"
+                autocomplete="off"
+                aria-describedby="dailyLimitMs-hint dailyLimitMs-error"
+                data-testid="daily-value"
+              />
+              <span class="unit" data-unit-for="dailyLimitMs">min</span>
+            </div>
+            <p class="field-error" id="dailyLimitMs-error" data-testid="daily-error" hidden></p>
+          </div>
+
+          <div class="field" data-field="sessionLimitMs">
+            <label for="sessionLimitMs">Session length</label>
+            <p class="hint" id="sessionLimitMs-hint">The longest stretch of watching before a break starts.</p>
+            <div class="input-row">
+              <input
+                id="sessionLimitMs"
+                name="sessionLimitMs"
+                type="number"
+                inputmode="numeric"
+                min="1"
+                step="1"
+                autocomplete="off"
+                aria-describedby="sessionLimitMs-hint sessionLimitMs-error"
+                data-testid="session-value"
+              />
+              <span class="unit" data-unit-for="sessionLimitMs">min</span>
+            </div>
+            <p class="field-error" id="sessionLimitMs-error" data-testid="session-error" hidden></p>
+          </div>
+
+          <div class="field" data-field="cooldownMs">
+            <label for="cooldownMs">Break after a session</label>
+            <p class="hint" id="cooldownMs-hint">
+              How long YouTube stays blocked after a full session. A pause this long also starts a fresh session.
+            </p>
+            <div class="input-row">
+              <input
+                id="cooldownMs"
+                name="cooldownMs"
+                type="number"
+                inputmode="numeric"
+                min="1"
+                step="1"
+                autocomplete="off"
+                aria-describedby="cooldownMs-hint cooldownMs-error"
+                data-testid="cooldown-value"
+              />
+              <span class="unit" data-unit-for="cooldownMs">min</span>
+            </div>
+            <p class="field-error" id="cooldownMs-error" data-testid="cooldown-error" hidden></p>
+          </div>
+
+          <p class="summary" data-testid="limits-summary" aria-live="polite"></p>
+          <p class="note" data-testid="cooldown-note" hidden></p>
+        </section>
+
+        <section class="card" aria-labelledby="hide-h">
+          <h2 id="hide-h">Hide on YouTube</h2>
+          <div class="switch-row">
+            <div class="switch-text">
+              <label for="hide-thumbnails">Thumbnails</label>
+              <p class="hint" id="hide-thumbnails-hint">Video previews in feeds, search and channels. Titles stay visible.</p>
+            </div>
+            <input
+              id="hide-thumbnails"
+              name="thumbnails"
+              type="checkbox"
+              role="switch"
+              aria-describedby="hide-thumbnails-hint"
+              data-testid="hide-thumbnails"
+            />
+          </div>
+          <div class="switch-row">
+            <div class="switch-text">
+              <label for="hide-shorts">Shorts</label>
+              <p class="hint" id="hide-shorts-hint">Shorts shelves and links. Shorts links open as normal videos.</p>
+            </div>
+            <input
+              id="hide-shorts"
+              name="shorts"
+              type="checkbox"
+              role="switch"
+              aria-describedby="hide-shorts-hint"
+              data-testid="hide-shorts"
+            />
+          </div>
+          <div class="switch-row">
+            <div class="switch-text">
+              <label for="hide-homeFeed">Home feed</label>
+              <p class="hint" id="hide-homeFeed-hint">The recommended videos on the YouTube start page. Search still works.</p>
+            </div>
+            <input
+              id="hide-homeFeed"
+              name="homeFeed"
+              type="checkbox"
+              role="switch"
+              aria-describedby="hide-homeFeed-hint"
+              data-testid="hide-homeFeed"
+            />
+          </div>
+          <div class="switch-row">
+            <div class="switch-text">
+              <label for="hide-related">Related videos and end screens</label>
+              <p class="hint" id="hide-related-hint">Suggestions next to and at the end of a video.</p>
+            </div>
+            <input
+              id="hide-related"
+              name="related"
+              type="checkbox"
+              role="switch"
+              aria-describedby="hide-related-hint"
+              data-testid="hide-related"
+            />
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="warnings-h">
+          <h2 id="warnings-h">Warnings</h2>
+          <div class="field" data-field="thresholds">
+            <label for="thresholds">Warn me when this many minutes are left</label>
+            <p class="hint" id="thresholds-hint">
+              Separate values with commas, up to 5 (for example 5, 1). Leave empty for no warnings.
+            </p>
+            <div class="input-row">
+              <input
+                id="thresholds"
+                name="thresholds"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                spellcheck="false"
+                aria-describedby="thresholds-hint thresholds-error"
+                data-testid="thresholds"
+              />
+              <span class="unit">min</span>
+            </div>
+            <p class="field-error" id="thresholds-error" data-testid="thresholds-error" hidden></p>
+          </div>
+          <div class="switch-row">
+            <div class="switch-text">
+              <label for="warn-toast">Message on the YouTube page</label>
+              <p class="hint" id="warn-toast-hint">A small note in the corner of the YouTube tab.</p>
+            </div>
+            <input
+              id="warn-toast"
+              name="inPageToast"
+              type="checkbox"
+              role="switch"
+              aria-describedby="warn-toast-hint"
+              data-testid="warn-toast"
+            />
+          </div>
+          <div class="switch-row">
+            <div class="switch-text">
+              <label for="warn-notification">System notification</label>
+              <p class="hint" id="warn-notification-hint">Shown by your operating system, also when the tab is in the background.</p>
+            </div>
+            <input
+              id="warn-notification"
+              name="systemNotification"
+              type="checkbox"
+              role="switch"
+              aria-describedby="warn-notification-hint"
+              data-testid="warn-notification"
+            />
+          </div>
+        </section>
+
+        <div class="error-summary" data-testid="error-summary" role="alert" hidden></div>
+
+        <div class="actions" data-testid="actions">
+          <div class="action-buttons">
+            <button type="submit" class="btn primary" data-testid="save">Save</button>
+            <button type="button" class="btn secondary" data-testid="reset" aria-expanded="false" aria-controls="reset-confirm">
+              Reset to defaults
+            </button>
+            <span class="shortcut" data-testid="shortcut"></span>
+          </div>
+          <div id="reset-confirm" class="confirm" data-testid="reset-confirm" role="group" aria-labelledby="reset-confirm-text" hidden>
+            <p id="reset-confirm-text">
+              Reset every setting to the defaults (60 min a day, 60 min sessions, 60 min breaks, everything hidden, warnings
+              at 5 and 1 min)? This applies right away.
+            </p>
+            <div class="action-buttons">
+              <button type="button" class="btn danger" data-testid="reset-confirm-yes">Reset now</button>
+              <button type="button" class="btn secondary" data-testid="reset-confirm-no">Cancel</button>
+            </div>
+          </div>
+          <p class="form-message" data-testid="form-message" role="status" aria-live="polite"></p>
+        </div>
+      </form>
+    </main>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

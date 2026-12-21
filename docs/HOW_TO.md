@@ -191,8 +191,6 @@ npm run launch
 
 The project is built in steps (see `docs/PLAN.md`). Not built yet:
 
-- **Step 4 to 6:** time tracking (daily budget, per-session cap, cooldown), warnings, blocking YouTube with a block page,
-  the settings (options) page and the status popup. Until then the extension only hides thumbnails and distractions.
 - **Step 7:** `npm run start -- --browser chromium|chrome|manual` (choose the browser or just print the Load unpacked
   path) and `--test` (limits in seconds for quick manual testing), a CI workflow, plus `docs/TESTING.md` and `docs/PRIVACY.md`.
 
@@ -352,9 +350,32 @@ URL) and is not covered here.
 Open `chrome://extensions` and switch off the toggle on the AntiBrainRot card. Switch it back on to re-enable it.
 Removing the extension also deletes its stored data.
 
-**How do I change the time limits?**
-Once the settings page exists (Step 6), open it from `chrome://extensions` > AntiBrainRot > **Details** >
-**Extension options**. Changes apply immediately, even while YouTube is blocked. There is no "more time" button anywhere else by design.
+**How do I change limits?**
+Limits can only be changed on the AntiBrainRot settings page. Open it in any of these ways:
+
+- Click the AntiBrainRot toolbar icon and then **Open settings** (pin the icon first via the puzzle-piece menu if you do not see it).
+- Right-click the toolbar icon and choose **Options**.
+- `chrome://extensions` > AntiBrainRot > **Details** > **Extension options**.
+
+The page opens in a tab and has these sections:
+
+- **Today:** time used today, time left today and in this session, and, while blocked, why and until when. It updates live.
+- **Time limits:** daily budget, session length and the break after a session, in whole minutes (1 minute to 24 hours).
+  A summary sentence shows what the values mean; if the session is as long as the daily budget, a note explains that the
+  break never applies.
+- **Hide on YouTube:** switches for thumbnails, Shorts, the home feed, and related videos and end screens.
+- **Warnings:** the minutes-left values that trigger a warning (up to 5, for example `5, 1`; empty for none), the message
+  on the YouTube page, and the system notification.
+
+Click **Save** (or press Cmd+S on macOS, Ctrl+S elsewhere). Invalid values are pointed out next to the field and nothing is
+saved until they are fixed. Saved changes apply right away, even while YouTube is blocked: raising a limit above today's
+usage unblocks YouTube at once, and lowering it below today's usage blocks it at once. **Reset to defaults** asks for
+confirmation on the page and then restores 60 min a day, 60 min sessions, 60 min breaks, everything hidden and warnings at
+5 and 1 minutes. The popup itself is status only, and the block page has no settings link and no "more time" button, by design.
+
+Development and e2e builds also accept seconds (minimum 5 seconds, via a unit selector next to each limit) and show a
+**Developer** panel at the bottom (set usage, advance the clock, fire alarms, reset today, reload the extension, rules
+diagnostics). The production build has neither.
 
 **Where is my data stored?**
 Locally, in `chrome.storage.local` inside your Chrome profile. Nothing is sent to any server. Each build (dev, prod)
