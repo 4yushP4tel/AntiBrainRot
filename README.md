@@ -18,6 +18,8 @@ To try it in a separate browser window instead: `npm run start` (see `npm run st
 
 ## Docs
 
+- [docs/main.md](docs/main.md): architecture and tech stack (components, data model, time counting, limits, blocking, build flavours).
+- [docs/architecture.html](docs/architecture.html): the same as diagrams; open the file in Chrome (works offline).
 - [docs/HOW_TO.md](docs/HOW_TO.md): run it locally (daily use, development, test browsers) and deploy it (Chrome Web Store, GitHub Release).
 - [docs/TESTING.md](docs/TESTING.md): unit, e2e and live tests, test hooks, the real-Chrome checklist, CI.
 - [docs/PRIVACY.md](docs/PRIVACY.md): privacy policy (no data collected or transmitted).
