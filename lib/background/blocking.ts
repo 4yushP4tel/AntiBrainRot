@@ -1,7 +1,7 @@
 // declarativeNetRequest dynamic rules. `buildRules` is pure (unit-tested); `syncRules` applies the difference.
 // This module owns ALL of the extension's dynamic rules: any other dynamic rule id is removed on sync.
 import { browser, type Browser } from 'wxt/browser';
-import { BLOCKED_DOMAINS } from '@/lib/shared/urls';
+import { BLOCKED_DOMAINS, EXEMPT_HOSTS } from '@/lib/shared/urls';
 
 export type DnrRule = Browser.declarativeNetRequest.Rule;
 export type DnrUpdate = Browser.declarativeNetRequest.UpdateRuleOptions;
@@ -49,15 +49,20 @@ export const BLOCK_REGEX = '^https?://.*';
  * matches every subdomain, e.g. www., m., music.) → the extension's blocked page, with the URL the tab
  * was loading as `?from=` (unencoded: the blocked page reads everything after `?from=`). Knowing it lets
  * the blocked page send the tab straight back if a fresh check says nothing is blocked (a rule left behind
- * by a block that expired while the worker was not running, e.g. during an extension reload). Priority 2,
- * above the Shorts rule.
+ * by a block that expired while the worker was not running, e.g. during an extension reload). Exempt hosts
+ * (accounts.youtube.com, Google sign-in) are excluded. Priority 2, above the Shorts rule.
  */
 function blockMainFrameRule(blockedUrl: string): DnrRule {
   return {
     id: RULE_IDS.blockMainFrame,
     priority: 2,
     action: { type: 'redirect', redirect: { regexSubstitution: `${blockedUrl}?from=\\0` } },
-    condition: { regexFilter: BLOCK_REGEX, requestDomains: [...BLOCKED_DOMAINS], resourceTypes: ['main_frame'] },
+    condition: {
+      regexFilter: BLOCK_REGEX,
+      requestDomains: [...BLOCKED_DOMAINS],
+      excludedRequestDomains: [...EXEMPT_HOSTS],
+      resourceTypes: ['main_frame'],
+    },
   };
 }
 

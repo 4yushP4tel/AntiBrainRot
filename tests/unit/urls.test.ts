@@ -5,7 +5,9 @@ import {
   blockedPageUrl,
   isBlockableUrl,
   isExtensionPage,
-  isYouTubeUrl,
+  isCountedUrl,
+  EXEMPT_TAB_PATTERNS,
+  YOUTUBE_TAB_PATTERNS,
   returnUrlFromSearch,
 } from '@/lib/shared/urls';
 
@@ -31,6 +33,8 @@ describe('isBlockableUrl', () => {
     'not a url',
     'https://example.com/?next=https://www.youtube.com/',
     'https://notyoutube.com/',
+    'https://accounts.youtube.com/accounts/SetSID?continue=https://mail.google.com/',
+    'http://accounts.youtube.com/',
     'https://youtube.com.evil.com/',
     'https://evilyoutu.be/',
     'ftp://www.youtube.com/',
@@ -100,9 +104,15 @@ describe('returnUrlFromSearch', () => {
 });
 
 describe('existing helpers', () => {
-  it('isYouTubeUrl only covers youtube.com (content-script hosts)', () => {
-    expect(isYouTubeUrl('https://www.youtube.com/')).toBe(true);
-    expect(isYouTubeUrl('https://youtu.be/a')).toBe(false);
+  it('isCountedUrl covers youtube.com and youtube-nocookie.com pages (content-script hosts), never accounts.youtube.com', () => {
+    expect(isCountedUrl('https://www.youtube.com/')).toBe(true);
+    expect(isCountedUrl('https://www.youtube-nocookie.com/embed/x')).toBe(true);
+    expect(isCountedUrl('https://youtube-nocookie.com/embed/x')).toBe(true);
+    expect(isCountedUrl('https://youtu.be/a')).toBe(false);
+    expect(isCountedUrl('https://accounts.youtube.com/accounts/SetSID?continue=https://mail.google.com/')).toBe(false);
+    expect(isCountedUrl('https://studio.youtube.com/')).toBe(true);
+    expect(YOUTUBE_TAB_PATTERNS).toEqual(['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*']);
+    expect(EXEMPT_TAB_PATTERNS).toEqual(['*://accounts.youtube.com/*']);
   });
 
   it('isExtensionPage', () => {

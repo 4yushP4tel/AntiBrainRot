@@ -9,7 +9,7 @@
 import { browser } from 'wxt/browser';
 import type { ToastPayload } from '@/types/content';
 import type { BackgroundPush, TabPing } from '@/types/messages';
-import { YOUTUBE_TAB_PATTERNS } from '@/lib/shared/urls';
+import { isCountedUrl, YOUTUBE_TAB_PATTERNS } from '@/lib/shared/urls';
 
 export interface TabInfo {
   id?: number;
@@ -34,21 +34,44 @@ export const chromeNotifyApi: NotifyApi = {
   sendToPages: (message) => browser.runtime.sendMessage(message),
 };
 
-/** Every YouTube tab (empty when the query fails). */
+/**
+ * Every tab the content script may run in (empty when the query fails). Tabs on an exempt host
+ * (accounts.youtube.com) are left out; a tab whose URL is not visible yet is kept.
+ */
 export async function youTubeTabs(api: Pick<NotifyApi, 'queryTabs'> = chromeNotifyApi): Promise<TabInfo[]> {
   try {
-    return await api.queryTabs([...YOUTUBE_TAB_PATTERNS]);
+    return (await api.queryTabs([...YOUTUBE_TAB_PATTERNS])).filter((t) => t.url === undefined || isCountedUrl(t.url));
   } catch (error) {
     console.warn('[abr] tabs.query failed', error);
     return [];
   }
 }
 
+/** A tab that has not answered a message after this long counts as not answering (e.g. a frozen page). */
+export const SEND_TIMEOUT_MS = 2_500;
+
+/**
+ * `api.sendToTab`, rejected after `ms` if the tab has not answered, so one frozen tab can never stall the
+ * push queue (every later push waits for the current one).
+ */
+export function sendToTabWithin(
+  api: Pick<NotifyApi, 'sendToTab'>,
+  tabId: number,
+  message: BackgroundPush | TabPing,
+  ms: number = SEND_TIMEOUT_MS,
+): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`tab ${tabId} did not answer within ${ms} ms`)), ms);
+  });
+  return Promise.race([Promise.resolve().then(() => api.sendToTab(tabId, message)), timeout]).finally(() => clearTimeout(timer));
+}
+
 /** Sends `push` to every YouTube tab. Resolves with the number of tabs that accepted it. */
 export async function pushToYouTubeTabs(push: BackgroundPush, api: NotifyApi = chromeNotifyApi): Promise<number> {
   const tabs = await youTubeTabs(api);
   const results = await Promise.allSettled(
-    tabs.filter((t) => typeof t.id === 'number').map((t) => api.sendToTab(t.id as number, push)),
+    tabs.filter((t) => typeof t.id === 'number').map((t) => sendToTabWithin(api, t.id as number, push)),
   );
   return results.filter((r) => r.status === 'fulfilled').length;
 }

@@ -1,7 +1,7 @@
 // Options page: the ONLY place where limits and hiding can be changed. Saving applies at once, even while
 // YouTube is blocked (raising a limit unblocks, lowering it below today's usage blocks right away).
 // Validation runs here first (instant inline errors); the background validates again and its errors are
-// shown inline too. "Today" is kept live by stamped status pushes plus a 1 s `getStatus` poll.
+// shown inline too. "Today" is kept live by stamped status pushes plus a 5 s `getStatus` poll.
 import { browser } from 'wxt/browser';
 import type { HideSettings, Settings } from '@/types/settings';
 import type { StatusSnapshot } from '@/types/state';
@@ -31,10 +31,9 @@ import {
   type TimeUnit,
 } from '@/lib/shared/settings-form';
 import { usedPercent } from '@/lib/shared/status-text';
-import { mountDevPanel } from './dev-panel';
 
 const FLAVOR = parseFlavor(import.meta.env.MODE);
-const POLL_MS = 1_000;
+const POLL_MS = 5_000;
 const SAVED_TEXT = 'Saved. Changes apply right away.';
 const RESET_TEXT = 'Reset to defaults. Changes apply right away.';
 
@@ -86,7 +85,10 @@ function fillForm(settings: Settings): void {
   for (const key of LIMIT_KEYS) {
     limitInput(key).value = values.limits[key].value;
     const select = unitSelect(key);
-    if (select) select.value = values.limits[key].unit;
+    if (select) {
+      select.value = values.limits[key].unit;
+      select.dataset.unit = select.value; // the unit the input's value is in now (see addUnitSelects)
+    }
     syncInputConstraints(key);
   }
   for (const key of HIDE_KEYS) hideInput(key).checked = values.hide[key];
@@ -311,17 +313,20 @@ function addUnitSelects(): void {
     select.dataset.testid = `${key.replace(/LimitMs$|Ms$/, '')}-unit`;
     select.setAttribute('aria-label', `${FIELD_LABELS[key]} unit`);
     for (const unit of units) select.add(new Option(unit === 'min' ? 'minutes' : 'seconds', unit));
-    let previous = select.value as TimeUnit;
+    // `data-unit` is the unit the input's value is in. `fillForm` sets it too (a save or a push may
+    // change the unit), so a later change converts from the right unit.
+    select.dataset.unit = select.value;
     select.addEventListener('change', () => {
       // Convert the value when it is valid in the old unit and exact in the new one.
       const input = limitInput(key);
+      const previous = (select.dataset.unit ?? 'min') as TimeUnit;
       const parsed = parseLimit({ value: input.value, unit: previous }, FLAVOR);
       const next = select.value as TimeUnit;
       if (parsed.ok) {
         const factor = next === 'sec' ? 1_000 : 60_000;
         if (parsed.ms % factor === 0) input.value = String(parsed.ms / factor);
       }
-      previous = next;
+      select.dataset.unit = next;
       syncInputConstraints(key);
     });
     span.replaceWith(select);
@@ -374,10 +379,11 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 });
 
 // Developer builds only: the build-time condition drops the unit selectors and the whole Developer panel
-// (and its module) from the production bundle (scripts/check-prod-bundle.mjs verifies that).
+// from the production bundle. The panel module (and its stylesheet) is imported dynamically inside the
+// condition, so production does not even emit it (scripts/check-prod-bundle.mjs verifies that).
 if (import.meta.env.MODE !== 'production') {
   addUnitSelects();
-  mountDevPanel($('#app'), (status) => acceptStatus(status));
+  void import('./dev-panel').then(({ mountDevPanel }) => mountDevPanel($('#app'), (status) => acceptStatus(status)));
 }
 
 updateSummary();

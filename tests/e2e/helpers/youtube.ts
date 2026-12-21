@@ -51,9 +51,20 @@ export async function serveYouTube(context: BrowserContext): Promise<YouTubeServ
     } else if (host === 'youtu.be') {
       if (request.isNavigationRequest()) server.navigations.push(url.href);
       await route.fulfill({ status: 301, headers: { location: `https://www.youtube.com/watch?v=${url.pathname.slice(1)}` } });
+    } else if (host === 'accounts.youtube.com') {
+      // Google sign-in hops through accounts.youtube.com (never blocked or counted).
+      if (request.isNavigationRequest()) server.navigations.push(url.href);
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>Sign in</title><p id="accounts-ok">accounts</p>' });
+    } else if (host === 'example.com' && url.pathname === '/frame') {
+      // A site that frames the blocked page and counts its load events (blocked-state probe).
+      const target = url.searchParams.get('src') ?? '';
+      await route.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        body: `<!doctype html><script>window.loads = 0</script><iframe id="f" onload="window.loads++" src="${target.replace(/"/g, '&quot;')}"></iframe>`,
+      });
     } else if (host === 'example.com') {
       await route.fulfill({ contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(PAGES_DIR, 'host.html'), 'utf8') });
-    } else if (host === 'www.youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
+    } else if (host === 'www.youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com' || host === 'studio.youtube.com') {
       if (request.isNavigationRequest()) server.navigations.push(url.href);
       const html = fs.readFileSync(path.join(PAGES_DIR, fixtureFor(url.pathname)), 'utf8');
       await route.fulfill({ contentType: 'text/html; charset=utf-8', body: html.replace('/*COMMON*/', COMMON_CSS) });

@@ -74,9 +74,9 @@ test('the popup shows usage and what is left', async ({ context, serviceWorker, 
   await expect(popup.getByTestId('daily-used')).toHaveText('2m 05s of 1h 00m');
   await expect(popup.getByTestId('daily-left')).toHaveText('57m 55s');
   await expect(popup.getByTestId('session-left')).toHaveText('58m 55s');
-  await expect(popup.getByTestId('phase')).toHaveText('Counting while a YouTube tab is visible');
+  await expect(popup.getByTestId('phase')).toHaveText('Not counting: no YouTube tab on screen');
 
-  // It refreshes by itself (1 s poll / status push).
+  // It refreshes by itself (status push; plus a 5 s poll for the counters).
   await setUsage(serviceWorker, { dailyUsedMs: 3_600_000 });
   await expect(popup.getByTestId('phase')).toContainText('Blocked until');
   await expect(popup.getByTestId('phase')).toHaveAttribute('data-phase', 'blocked');

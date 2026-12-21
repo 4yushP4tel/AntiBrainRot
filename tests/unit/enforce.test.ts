@@ -7,7 +7,7 @@ import {
   type BlockPush,
   type EnforceApi,
 } from '@/lib/background/enforce';
-import type { TabInfo } from '@/lib/background/notify';
+import { SEND_TIMEOUT_MS, type TabInfo } from '@/lib/background/notify';
 
 const BLOCKED = 'chrome-extension://abc/blocked.html';
 const YES = async () => true;
@@ -90,6 +90,20 @@ describe('blockOpenTabs', () => {
     expect(updated).toEqual([[8, `${BLOCKED}?from=${encodeURIComponent('https://www.youtube.com/results?search_query=chess')}`]]);
     // Every tabs.update target carries ?from= (a bare blocked.html never comes from tabs.update).
     expect(updated.every(([, url]) => url.startsWith(`${BLOCKED}?from=`))).toBe(true);
+  });
+
+  it('a tab that never answers the block push (frozen page) is moved with tabs.update after the timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, updated } = fakeApi([{ id: 4, url: 'https://www.youtube.com/watch?v=f' }], {});
+      vi.mocked(api.sendToTab).mockImplementation(() => new Promise(() => undefined));
+      const outcome = blockOpenTabs(PUSH, BLOCKED, YES, api);
+      await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS);
+      expect(await outcome).toEqual({ acked: [], redirected: [4] });
+      expect(updated).toEqual([[4, `${BLOCKED}?from=${encodeURIComponent('https://www.youtube.com/watch?v=f')}`]]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does nothing at all when a fresh check says the block is over (a queued block push ran late)', async () => {

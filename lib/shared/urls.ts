@@ -1,14 +1,31 @@
 // URL helpers shared by the background and the pages. Pure.
 
-/** Match patterns of the pages the content script runs on (and that are counted). */
-export const YOUTUBE_TAB_PATTERNS: readonly string[] = Object.freeze(['*://*.youtube.com/*']);
+/**
+ * Hosts on a YouTube domain that are never blocked or counted: `accounts.youtube.com` serves no videos and
+ * Google's sign-in flows (Gmail, Drive, ...) redirect through it, so blocking it would break signing in to
+ * Google while YouTube is blocked. (studio.youtube.com stays blocked: it can play videos.)
+ */
+export const EXEMPT_HOSTS: readonly string[] = Object.freeze(['accounts.youtube.com']);
 
-/** Whether `url` is an http(s) page on youtube.com or one of its subdomains. */
-export function isYouTubeUrl(url: string | undefined): boolean {
+const onDomain = (hostname: string, domain: string) => hostname === domain || hostname.endsWith(`.${domain}`);
+const isExemptHost = (hostname: string) => EXEMPT_HOSTS.some((h) => onDomain(hostname, h));
+
+/**
+ * Match patterns of the pages the content script runs on and that are counted: YouTube itself and a
+ * youtube-nocookie.com player opened as a tab of its own (top frame only; embeds inside other sites are
+ * never counted). Keep in sync with `matches` in entrypoints/youtube.content/index.ts.
+ */
+export const YOUTUBE_TAB_PATTERNS: readonly string[] = Object.freeze(['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*']);
+/** Pages the content script never runs on (`EXEMPT_HOSTS`; keep in sync with its `excludeMatches`). */
+export const EXEMPT_TAB_PATTERNS: readonly string[] = Object.freeze(EXEMPT_HOSTS.map((h) => `*://${h}/*`));
+
+/** Whether `url` is a counted page: http(s) on youtube.com or youtube-nocookie.com (any subdomain), not exempt. */
+export function isCountedUrl(url: string | undefined): boolean {
   if (!url) return false;
   try {
     const { protocol, hostname } = new URL(url);
-    return (protocol === 'https:' || protocol === 'http:') && (hostname === 'youtube.com' || hostname.endsWith('.youtube.com'));
+    if ((protocol !== 'https:' && protocol !== 'http:') || isExemptHost(hostname)) return false;
+    return onDomain(hostname, 'youtube.com') || onDomain(hostname, 'youtube-nocookie.com');
   } catch {
     return false;
   }
@@ -35,13 +52,13 @@ export const BLOCKABLE_TAB_PATTERNS: readonly string[] = Object.freeze([
   '*://*.youtube-nocookie.com/*',
 ]);
 
-/** Whether `url` is an http(s) URL on one of `BLOCKED_DOMAINS` (or a subdomain of one). */
+/** Whether `url` is an http(s) URL on one of `BLOCKED_DOMAINS` (or a subdomain of one), not an exempt host. */
 export function isBlockableUrl(url: string | undefined | null): boolean {
   if (!url) return false;
   try {
     const { protocol, hostname } = new URL(url);
-    if (protocol !== 'https:' && protocol !== 'http:') return false;
-    return BLOCKED_DOMAINS.some((d) => hostname === d || hostname.endsWith(`.${d}`));
+    if ((protocol !== 'https:' && protocol !== 'http:') || isExemptHost(hostname)) return false;
+    return BLOCKED_DOMAINS.some((d) => onDomain(hostname, d));
   } catch {
     return false;
   }

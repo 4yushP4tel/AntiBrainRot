@@ -31,7 +31,7 @@ describe('reviveOrphanedTabs', () => {
       [1],
     );
     expect(await reviveOrphanedTabs(a)).toEqual([2]);
-    expect(a.queryTabs).toHaveBeenCalledWith(['*://*.youtube.com/*']);
+    expect(a.queryTabs).toHaveBeenCalledWith(['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*']);
     expect(a.sendToTab.mock.calls).toEqual([
       [1, PING],
       [2, PING],

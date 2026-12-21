@@ -12,6 +12,17 @@ const state = (patch: Partial<UsageState>): UsageState => deepFreeze({ ...fresh(
 const status = (s: UsageState, settings: Settings, now = T0) => computeStatus(s, settings, 'production', now);
 
 describe('computeStatus', () => {
+  it('counting: only while a tab beat visibly within MAX_GAP and nothing is blocked', () => {
+    const cfg = settingsWith({ dailyLimitMs: 60 * M });
+    expect(status(fresh(), cfg).counting).toBe(false);
+    const beat = deepFreeze(applyHeartbeat(fresh(), { tabId: 1, visible: true, now: T0 }, cfg, 'production'));
+    expect(status(beat, cfg, T0 + 20 * S).counting).toBe(true); // production MAX_GAP is 20 s
+    expect(status(beat, cfg, T0 + 21 * S).counting).toBe(false);
+    const hidden = applyHeartbeat(beat, { tabId: 1, visible: false, now: T0 + S }, cfg, 'production');
+    expect(status(hidden, cfg, T0 + 2 * S).counting).toBe(false);
+    expect(status(state({ ...beat, dailyUsedMs: 60 * M }), cfg, T0 + S).counting).toBe(false); // blocked
+  });
+
   it('reports remaining time and the limiting kind', () => {
     const cfg = settingsWith({ dailyLimitMs: 60 * M, sessionLimitMs: 30 * M });
     const st = status(state({ dailyUsedMs: 40 * M, session: { usedMs: 5 * M, startedAt: T0, lastActiveAt: T0, cooldownStartedAt: null } }), cfg);

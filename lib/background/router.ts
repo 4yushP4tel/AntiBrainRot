@@ -14,7 +14,7 @@ import type {
   SaveSettingsResponse,
 } from '@/types/messages';
 import type { StatusSnapshot } from '@/types/state';
-import { isExtensionPage, isYouTubeUrl } from '@/lib/shared/urls';
+import { isExtensionPage, isCountedUrl } from '@/lib/shared/urls';
 
 export type MessageSender = Pick<Browser.runtime.MessageSender, 'id' | 'url' | 'origin' | 'frameId'> & {
   tab?: { id?: number };
@@ -61,7 +61,7 @@ function heartbeatTabId(sender: MessageSender): number {
   const tabId = sender.tab?.id;
   if (typeof tabId !== 'number' || !Number.isInteger(tabId) || tabId < 0) reject('heartbeat: not from a tab');
   if (sender.frameId !== 0) reject('heartbeat: not from the top frame');
-  if (!isYouTubeUrl(sender.url)) reject('heartbeat: not from a YouTube page');
+  if (!isCountedUrl(sender.url)) reject('heartbeat: not from a counted YouTube page');
   return tabId as number;
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BackgroundReplyError, createStampGate, isBackgroundPush, isContextInvalidated, sendRequest } from '@/lib/shared/messaging';
-import { isExtensionPage, isYouTubeUrl } from '@/lib/shared/urls';
+import { isExtensionPage, isCountedUrl } from '@/lib/shared/urls';
 
 describe('sendRequest', () => {
   it('unwraps ok replies and throws on errors or missing replies', async () => {
@@ -75,15 +75,15 @@ describe('createStampGate', () => {
 });
 
 describe('urls', () => {
-  it('isYouTubeUrl', () => {
-    expect(isYouTubeUrl('https://www.youtube.com/watch?v=1')).toBe(true);
-    expect(isYouTubeUrl('https://youtube.com/')).toBe(true);
-    expect(isYouTubeUrl('http://m.youtube.com/')).toBe(true);
-    expect(isYouTubeUrl('https://youtube.com.evil.example/')).toBe(false);
-    expect(isYouTubeUrl('https://fakeyoutube.com/')).toBe(false);
-    expect(isYouTubeUrl('chrome-extension://youtube.com/')).toBe(false);
-    expect(isYouTubeUrl('not a url')).toBe(false);
-    expect(isYouTubeUrl(undefined)).toBe(false);
+  it('isCountedUrl', () => {
+    expect(isCountedUrl('https://www.youtube.com/watch?v=1')).toBe(true);
+    expect(isCountedUrl('https://youtube.com/')).toBe(true);
+    expect(isCountedUrl('http://m.youtube.com/')).toBe(true);
+    expect(isCountedUrl('https://youtube.com.evil.example/')).toBe(false);
+    expect(isCountedUrl('https://fakeyoutube.com/')).toBe(false);
+    expect(isCountedUrl('chrome-extension://youtube.com/')).toBe(false);
+    expect(isCountedUrl('not a url')).toBe(false);
+    expect(isCountedUrl(undefined)).toBe(false);
   });
 
   it('isExtensionPage', () => {

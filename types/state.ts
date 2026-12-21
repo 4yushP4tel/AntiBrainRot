@@ -83,6 +83,8 @@ export interface StatusSnapshot {
   remaining: RemainingInfo;
   dailyUsedMs: number;
   sessionUsedMs: number;
+  /** Time is being counted right now: not blocked and a YouTube tab beat visibly within MAX_GAP. */
+  counting: boolean;
   settings: Settings;
   flavor: BuildFlavor;
   now: number;

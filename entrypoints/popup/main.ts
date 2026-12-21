@@ -7,7 +7,8 @@ import { endClock } from '@/lib/shared/blocked-view';
 import { blockReasonLines, usedPercent } from '@/lib/shared/status-text';
 import { createStampGate, isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
 
-const REFRESH_MS = 1_000;
+/** Regular re-read of the counters (phase and settings changes also arrive as stamped pushes). */
+const REFRESH_MS = 5_000;
 
 const field = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
@@ -16,7 +17,11 @@ function render(status: StatusSnapshot): void {
   const block = status.phase === 'blocked' ? status.block : null;
   if (phase) {
     phase.dataset.phase = status.phase;
-    phase.textContent = block ? `Blocked until ${endClock(block.until, status.now)}` : 'Counting while a YouTube tab is visible';
+    phase.textContent = block
+      ? `Blocked until ${endClock(block.until, status.now)}`
+      : status.counting
+        ? 'Counting now'
+        : 'Not counting: no YouTube tab on screen';
   }
   const reason = field('reason');
   if (reason) {

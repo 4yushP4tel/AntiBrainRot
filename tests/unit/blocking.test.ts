@@ -25,7 +25,12 @@ const MAIN_FRAME_RULE: DnrRule = {
   id: 1,
   priority: 2,
   action: { type: 'redirect', redirect: { regexSubstitution: 'chrome-extension://abc/blocked.html?from=\\0' } },
-  condition: { regexFilter: '^https?://.*', requestDomains: DOMAINS, resourceTypes: ['main_frame'] },
+  condition: {
+    regexFilter: '^https?://.*',
+    requestDomains: DOMAINS,
+    excludedRequestDomains: ['accounts.youtube.com'],
+    resourceTypes: ['main_frame'],
+  },
 };
 /** The retired embed-blocking rule an older build may have left installed. */
 const OLD_SUB_FRAME_RULE: DnrRule = {

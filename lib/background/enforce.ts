@@ -19,7 +19,7 @@
 import { browser } from 'wxt/browser';
 import type { BackgroundPush, BlockAck } from '@/types/messages';
 import { BLOCKABLE_TAB_PATTERNS, blockedPageUrl, isBlockableUrl } from '@/lib/shared/urls';
-import { chromeNotifyApi, type NotifyApi, type TabInfo } from './notify';
+import { chromeNotifyApi, sendToTabWithin, type NotifyApi, type TabInfo } from './notify';
 
 export type BlockPush = Extract<BackgroundPush, { type: 'block' }>;
 
@@ -87,9 +87,9 @@ export async function blockOpenTabs(
     (await blockableTabs(api)).map(async (tab) => {
       let reply: unknown;
       try {
-        reply = await api.sendToTab(tab.id, push);
+        reply = await sendToTabWithin(api, tab.id, push);
       } catch {
-        reply = undefined; // no (live) content script
+        reply = undefined; // no (live) content script, or it did not answer in time (frozen page)
       }
       if (isBlockAck(reply)) outcome.acked.push(tab.id);
       else if ((await stillBlocked()) && (await redirect(api, tab.id, blockedUrl, tabUrl(tab)))) outcome.redirected.push(tab.id);

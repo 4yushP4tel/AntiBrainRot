@@ -59,9 +59,9 @@ test('shows the defaults, the summary, the cooldown note and live status', async
   await expect(page.getByTestId('today-used')).toHaveText('0s of 1h 00m');
   await expect(page.getByTestId('dev-panel')).toBeVisible();
 
-  // Usage changes show up live (poll) and limit changes made elsewhere refill the untouched form (push).
+  // Usage changes show up live (5 s poll) and limit changes made elsewhere refill the untouched form (push).
   await setUsage(serviceWorker, { dailyUsedMs: 15 * M });
-  await expect(page.getByTestId('today-used')).toHaveText('15m 00s of 1h 00m');
+  await expect(page.getByTestId('today-used')).toHaveText('15m 00s of 1h 00m', { timeout: 8_000 });
   await expect(page.getByTestId('today-meter')).toHaveAttribute('aria-valuenow', '25');
   await setLimits(serviceWorker, { sessionLimitMs: 20 * M });
   await expect(page.getByTestId('session-value')).toHaveValue('20');
@@ -238,6 +238,25 @@ test('Developer panel (dev/e2e builds): set usage and rules diagnostics', async 
   await expect(page.getByTestId('today-used')).toHaveText('0s of 1h 00m');
 });
 
+test('switching minutes/seconds after a save converts from the unit the value is really in', async ({
+  context,
+  extensionId,
+}) => {
+  const page = await openOptions(context, extensionId);
+  await page.getByTestId('session-value').fill('60');
+  await page.getByTestId('session-unit').selectOption('sec');
+  await expect(page.getByTestId('session-value')).toHaveValue('3600');
+  await page.getByTestId('session-value').fill('180');
+  await save(page);
+  // The saved form shows 3 minutes; switching to seconds must give 180 again (not 3).
+  await expect(page.getByTestId('session-unit')).toHaveValue('min');
+  await expect(page.getByTestId('session-value')).toHaveValue('3');
+  await page.getByTestId('session-unit').selectOption('sec');
+  await expect(page.getByTestId('session-value')).toHaveValue('180');
+  await page.getByTestId('session-unit').selectOption('min');
+  await expect(page.getByTestId('session-value')).toHaveValue('3');
+});
+
 test('the production build has no Developer panel', () => {
   test.setTimeout(120_000);
   if (!fs.existsSync(path.join(PROD_DIR, 'options.html'))) execSync('npx wxt build', { stdio: 'ignore' });
@@ -245,7 +264,10 @@ test('the production build has no Developer panel', () => {
   const scripts = [...html.matchAll(/src="\/?([^"]+\.js)"/g)].map((m) => m[1] as string);
   expect(scripts.length).toBeGreaterThan(0);
   const chunks = fs.readdirSync(path.join(PROD_DIR, 'chunks')).map((f) => `chunks/${f}`);
-  for (const file of ['options.html', ...new Set([...scripts, ...chunks])]) {
+  const styles = fs.readdirSync(path.join(PROD_DIR, 'assets')).map((f) => `assets/${f}`);
+  // The panel's stylesheet is imported only by the panel module: production CSS has none of it.
+  expect(styles.some((f) => f.includes('dev-panel'))).toBe(false);
+  for (const file of ['options.html', ...new Set([...scripts, ...chunks, ...styles])]) {
     const text = fs.readFileSync(path.join(PROD_DIR, file), 'utf8');
     for (const needle of ['dev-panel', 'Developer', 'dev:', '__abrTest', 'abr-dev', 'abr-reset']) {
       expect(text, `${file} contains "${needle}"`).not.toContain(needle);

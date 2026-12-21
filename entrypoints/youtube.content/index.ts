@@ -14,8 +14,12 @@ import { startShortsRedirect } from '@/lib/content/shorts';
 import { createToaster, isToastPayload } from '@/lib/content/toast';
 import { createStampGate, isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
 
+// Same lists as YOUTUBE_TAB_PATTERNS / EXEMPT_TAB_PATTERNS in lib/shared/urls.ts (written out: the build reads
+// them statically). Top frame only (no allFrames): a youtube-nocookie.com player opened as its own tab is
+// counted and blocked like YouTube; embeds inside other sites never run this script.
 export default defineContentScript({
-  matches: ['*://*.youtube.com/*'],
+  matches: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*'],
+  excludeMatches: ['*://accounts.youtube.com/*'],
   runAt: 'document_start',
   main(ctx) {
     // Fail closed: until the real settings arrive everything stays hidden (hide.css default, no tokens).

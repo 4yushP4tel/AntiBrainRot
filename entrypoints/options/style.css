@@ -471,39 +471,6 @@ input[role='switch']:checked::before {
   color: var(--danger);
 }
 
-/* ---- Developer panel (dev/e2e builds only; the element is never created in production) ---- */
-
-.dev-panel {
-  border-style: dashed;
-}
-
-.dev-panel .dev-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.dev-panel label {
-  display: grid;
-  gap: 4px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.dev-panel pre {
-  max-height: 360px;
-  margin: 0;
-  padding: 12px;
-  overflow: auto;
-  border-radius: 10px;
-  background: var(--bg);
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
 @media (max-width: 520px) {
   .page-header {
     padding-top: 20px;

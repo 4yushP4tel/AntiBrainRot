@@ -8,7 +8,7 @@ import path from 'node:path';
 import type { BrowserContext, Page, Worker } from '@playwright/test';
 import { EXTENSION_DIR, expect, test, type ChromeApi } from './fixtures';
 import { advanceClock, fireAlarms, getState, resetState, restartWorker, setLimits, setUsage } from './helpers/sw';
-import { dynamicRules, HOST_URL, serveYouTube, type YouTubeServer } from './helpers/youtube';
+import { bridge, dynamicRules, HOST_URL, serveYouTube, type YouTubeServer } from './helpers/youtube';
 
 const YT = 'https://www.youtube.com';
 const S = 1_000;
@@ -68,10 +68,10 @@ test('hitting the limit pauses the playing video and sends every YouTube tab to 
   await expect.poll(() => player.evaluate(() => (document.getElementById('test-video') as HTMLVideoElement | null)?.paused)).toBe(false);
   const home = await open(context, `${YT}/`);
   const mobile = await open(context, 'https://m.youtube.com/results?search_query=x');
-  // A YouTube page without our content script (top-level embed): only tabs.update can move it.
+  // A youtube-nocookie.com player opened as a tab of its own: counted and blocked like YouTube.
   const embedTab = await open(context, 'https://www.youtube-nocookie.com/embed/top');
   await expect(embedTab.locator('#embed-ok')).toBeVisible();
-  await expect.poll(() => visibleTabCount(serviceWorker)).toBe(3);
+  await expect.poll(() => visibleTabCount(serviceWorker)).toBe(4);
 
   await setUsage(serviceWorker, { dailyUsedMs: M - 3 * S });
 
@@ -96,6 +96,7 @@ test('while blocked every way to YouTube ends on the blocked page', async ({ con
     condition: {
       regexFilter: '^https?://.*',
       requestDomains: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'],
+      excludedRequestDomains: ['accounts.youtube.com'],
       resourceTypes: ['main_frame'],
     },
   });
@@ -317,6 +318,11 @@ test('raising the daily limit on the options page while blocked unblocks immedia
   await expect(blocked).toHaveURL(`${YT}/watch?v=later`);
 });
 
+/** Whether the page's content script answers a dev-bridge `status` command within 1.5 s. */
+async function bridgeAnswers(page: Page): Promise<boolean> {
+  return Promise.race([bridge(page, { cmd: 'status' }).then((r) => r.ok), page.waitForTimeout(1_500).then(() => false)]);
+}
+
 /** Lets the stored block expire WITHOUT any evaluation (as while the extension is being reloaded). */
 async function expireSilently(sw: Worker, byMs: number): Promise<void> {
   await sw.evaluate(async (ms) => {
@@ -377,6 +383,63 @@ test('a block push that arrives after the block was lifted moves no tab', async 
   expect((await getState(serviceWorker)).status.phase).toBe('ok');
   await page.waitForTimeout(4_000); // past SWEEP_DELAY_MS
   expect(page.url()).toBe(`${YT}/watch?v=a`);
+});
+
+test('while blocked, Google sign-in through accounts.youtube.com keeps working (never blocked or counted)', async ({
+  context,
+  serviceWorker,
+}) => {
+  await blockNow(serviceWorker);
+  const setSid = 'https://accounts.youtube.com/accounts/SetSID?continue=https://mail.google.com/';
+  const page = await open(context, setSid);
+  await expect(page.locator('#accounts-ok')).toBeVisible();
+  expect(page.url()).toBe(setSid);
+  // Also when the sign-in flow is reached from another site, and after the sweep and guard had their chance.
+  await go(page, HOST_URL);
+  await go(page, setSid);
+  await page.waitForTimeout(3_000);
+  expect(page.url()).toBe(setSid);
+  // studio.youtube.com can play videos: it stays blocked.
+  const studio = await open(context, 'https://studio.youtube.com/');
+  await expect(studio).toHaveURL(/blocked\.html\?from=https:\/\/studio\.youtube\.com\//);
+});
+
+test('accounts.youtube.com is never counted and has no content script; a top-level nocookie player is counted', async ({
+  context,
+  serviceWorker,
+}) => {
+  const accounts = await open(context, 'https://accounts.youtube.com/accounts/SetSID');
+  await accounts.waitForTimeout(2_500);
+  expect(await visibleTabCount(serviceWorker)).toBe(0);
+  // No content script there: the dev bridge (part of it) never answers.
+  expect(await bridgeAnswers(accounts)).toBe(false);
+  const player = await open(context, 'https://www.youtube-nocookie.com/embed/top');
+  await expect.poll(() => visibleTabCount(serviceWorker)).toBe(1);
+  expect(await bridgeAnswers(player)).toBe(true);
+  await player.waitForTimeout(1_500); // the Shorts check runs every second: a nocookie path is never a Short
+  expect(player.url()).toBe('https://www.youtube-nocookie.com/embed/top');
+});
+
+test('a site framing the blocked page learns nothing (no status, no bounce, same load count blocked or not)', async ({
+  context,
+  serviceWorker,
+  extensionId,
+}) => {
+  const framedUrl = `${HOST_URL}frame?src=${encodeURIComponent(`chrome-extension://${extensionId}/blocked.html?from=https://www.youtube.com/watch?v=x`)}`;
+  const page = await open(context, framedUrl);
+  await page.waitForTimeout(2_500);
+  const loadsOk = await page.evaluate(() => (window as unknown as { loads: number }).loads);
+  const frame = page.frameLocator('#f');
+  await expect(frame.getByTestId('framed')).toHaveText('AntiBrainRot');
+  await expect(frame.getByTestId('used')).toHaveCount(0);
+
+  await blockNow(serviceWorker);
+  await page.reload();
+  await page.waitForTimeout(2_500);
+  expect(await page.evaluate(() => (window as unknown as { loads: number }).loads)).toBe(loadsOk);
+  expect(loadsOk).toBe(1);
+  await expect(frame.getByTestId('framed')).toHaveText('AntiBrainRot');
+  expect(server.navigations).toEqual([]);
 });
 
 test('a malicious ?from= is never linked', async ({ context, serviceWorker, extensionId }) => {

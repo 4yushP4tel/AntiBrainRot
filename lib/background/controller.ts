@@ -101,8 +101,8 @@ export const EFFECT_TIMEOUT_MS = 10_000;
 export const MAX_EFFECT_ERRORS = 10;
 export const MAX_WARNING_RECORDS = 10;
 
-/** What makes a status push worth sending (not the counters, which change on every beat). */
-const statusKey = (s: StatusSnapshot): string => JSON.stringify([s.phase, s.block, s.settings]);
+/** What makes a status push worth sending (not the counters, which change on every beat; `counting` flips rarely). */
+const statusKey = (s: StatusSnapshot): string => JSON.stringify([s.phase, s.block, s.settings, s.counting]);
 
 export function createController(deps: ControllerDeps): Controller {
   const { store, flavor } = deps;

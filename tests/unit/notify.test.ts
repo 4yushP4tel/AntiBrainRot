@@ -4,6 +4,7 @@ import {
   createPushQueue,
   pushToPages,
   pushToYouTubeTabs,
+  SEND_TIMEOUT_MS,
   showWarningNotification,
   WARNING_NOTIFICATION_ID,
   type NotifyApi,
@@ -26,8 +27,46 @@ describe('notify', () => {
   it('queries YouTube tabs by URL and sends to each one with an id, ignoring failures', async () => {
     const a = api();
     expect(await pushToYouTubeTabs(push(1), a)).toBe(2);
-    expect(a.queryTabs).toHaveBeenCalledWith(['*://*.youtube.com/*']);
+    expect(a.queryTabs).toHaveBeenCalledWith(['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*']);
     expect(a.sendToTab.mock.calls.map((c) => c[0])).toEqual([1, 2, 3]);
+  });
+
+  it('leaves out tabs on an exempt host (accounts.youtube.com: no content script there)', async () => {
+    const a = api({
+      queryTabs: vi.fn(async () => [
+        { id: 1, url: 'https://www.youtube.com/' },
+        { id: 2, url: 'https://accounts.youtube.com/accounts/SetSID' },
+        { id: 3 }, // url not visible yet: kept
+        { id: 4, url: 'https://www.youtube-nocookie.com/embed/x' },
+      ]),
+    });
+    await pushToYouTubeTabs(push(1), a);
+    expect(a.sendToTab.mock.calls.map((c) => c[0])).toEqual([1, 3, 4]);
+  });
+
+  it('a frozen tab that never answers does not stall the queue: it times out and later pushes still go out', async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: [number, number][] = [];
+      const a = api({
+        sendToTab: vi.fn((id: number, m: unknown) => {
+          sent.push([id, (m as BackgroundPush).stamp.seq]);
+          return id === 1 ? new Promise<undefined>(() => undefined) : Promise.resolve(undefined); // tab 1 is frozen
+        }),
+      });
+      const queue = createPushQueue(a);
+      const first = queue.toTabs(push(1));
+      const second = queue.toTabs(push(2));
+      await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS - 1);
+      expect(sent.filter(([, seq]) => seq === 2)).toEqual([]); // still waiting on the frozen tab
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await first).toBe(2); // tabs 2 and 3 accepted, tab 1 timed out
+      await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS);
+      expect(await second).toBe(2);
+      expect(sent.filter(([, seq]) => seq === 2).map(([id]) => id)).toEqual([1, 2, 3]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('survives tabs.query failing', async () => {

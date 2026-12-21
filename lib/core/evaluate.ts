@@ -56,6 +56,7 @@ function statusOf(state: UsageState, settings: Settings, flavor: BuildFlavor): S
     remaining,
     dailyUsedMs: state.dailyUsedMs,
     sessionUsedMs: state.session.usedMs,
+    counting: !block && hasRecentVisibleTab(state, t, timingFor(flavor).maxGapMs),
     settings: cloneSettings(settings),
     flavor,
     now: t,
@@ -90,10 +91,9 @@ export function evaluate(
   now: number,
 ): EvaluateResult {
   const next = normalizeState(state, now, settings);
-  const t = next.lastSeenNow;
   const status = statusOf(next, settings, flavor);
 
-  const watching = status.phase === 'ok' && hasRecentVisibleTab(next, t, timingFor(flavor).maxGapMs);
+  const watching = status.counting;
   const due = dueWarnings(next.warnings, status.remaining, settings.warnings.thresholdsMs, watching);
   next.warnings = due.ledger;
 

@@ -1,6 +1,7 @@
 // Developer panel of the options page. Non-production builds only: `main.ts` calls `mountDevPanel` behind
 // `import.meta.env.MODE !== 'production'`, so this module is dropped from the production bundle
 // (scripts/check-prod-bundle.mjs fails the build if any dev command name leaks).
+import './dev-panel.css';
 import type { StatusSnapshot } from '@/types/state';
 import { sendRequest } from '@/lib/shared/messaging';
 

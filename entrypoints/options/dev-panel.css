@@ -1,0 +1,33 @@
+/* Developer panel of the options page (dev/e2e builds only). Imported only by dev-panel.ts, which the
+   production build never loads, so none of this is in the production CSS. */
+
+.dev-panel {
+  border-style: dashed;
+}
+
+.dev-panel .dev-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.dev-panel label {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dev-panel pre {
+  max-height: 360px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

@@ -20,6 +20,9 @@ export function watchUrlForShorts(href: string): string | null {
   } catch {
     return null;
   }
+  // Only on YouTube itself (the content script also runs on youtube-nocookie.com players).
+  const { hostname } = url;
+  if (hostname !== 'youtube.com' && !hostname.endsWith('.youtube.com')) return null;
   const id = shortsIdFromPath(url.pathname);
   return id ? `${url.origin}/watch?v=${id}` : null;
 }

@@ -4,6 +4,9 @@
 // blocked); once unblocked it offers a link back to where the tab was (`?from=`, YouTube URLs only).
 // A tab that lands here while nothing is blocked (the first status says ok: a stale redirect) is sent
 // straight back to `?from=` (at most once per `BOUNCE_GUARD_MS`, so a stuck rule cannot loop).
+// Inside a frame (any site can frame it: it is web-accessible) it shows a neutral message only and never
+// asks for the status or navigates, so the embedding site cannot learn whether YouTube is blocked (e.g. by
+// counting load events of a bounce) or read the usage.
 import { browser } from 'wxt/browser';
 import type { StatusSnapshot } from '@/types/state';
 import { blockedView, shouldBounce } from '@/lib/shared/blocked-view';
@@ -95,20 +98,40 @@ async function ask(): Promise<void> {
   }
 }
 
-// Stamped pushes: an older one never overwrites a newer one.
-const gate = createStampGate();
-browser.runtime.onMessage.addListener((message, sender) => {
-  if (sender.id !== browser.runtime.id || !isBackgroundPush(message) || message.type !== 'status') return;
-  if (gate.accept(message.stamp)) accept(message.status);
-});
+/** Whether this page is framed by another page (a cross-origin `top` still compares fine; fail closed). */
+function isFramed(): boolean {
+  try {
+    return window.top !== window.self;
+  } catch {
+    return true;
+  }
+}
 
-void ask();
-setInterval(render, TICK_MS);
-setInterval(() => void ask(), POLL_MS);
+const framed = isFramed();
+
+if (framed) {
+  card.dataset.state = 'framed';
+  const note = document.createElement('p');
+  note.dataset.testid = 'framed';
+  note.textContent = 'AntiBrainRot';
+  card.replaceChildren(note);
+  document.title = 'AntiBrainRot';
+} else {
+  // Stamped pushes: an older one never overwrites a newer one.
+  const gate = createStampGate();
+  browser.runtime.onMessage.addListener((message, sender) => {
+    if (sender.id !== browser.runtime.id || !isBackgroundPush(message) || message.type !== 'status') return;
+    if (gate.accept(message.stamp)) accept(message.status);
+  });
+
+  void ask();
+  setInterval(render, TICK_MS);
+  setInterval(() => void ask(), POLL_MS);
+}
 
 // Non-production builds only (compiled out of production): `blocked.html#abr-reset` runs the dev reset,
 // so a manual test in the real browser can get out of a block without the YouTube dev bridge.
-if (import.meta.env.MODE !== 'production') {
+if (import.meta.env.MODE !== 'production' && !framed) {
   const devReset = () => {
     if (location.hash !== '#abr-reset') return;
     history.replaceState(null, '', location.pathname + location.search);

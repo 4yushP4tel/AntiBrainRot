@@ -16,6 +16,11 @@ const FORBIDDEN_STRINGS = [
   'dev:fireAlarms',
   'dev:rules',
   'abr-reset',
+  // The options page's Developer panel: its test id / class and its heading (module and CSS never shipped).
+  'dev-panel',
+  '>Developer<',
+  "'Developer'",
+  '"Developer"',
 ];
 // Exact allow-lists: the prod manifest must request exactly these, nothing more, nothing less.
 const ALLOWED_PERMISSIONS = ['storage', 'alarms', 'declarativeNetRequest', 'notifications'];
@@ -50,6 +55,16 @@ const war = manifest.web_accessible_resources ?? [];
 if (JSON.stringify(war) !== JSON.stringify(EXPECTED_WAR)) {
   errors.push(`manifest.json web_accessible_resources are ${JSON.stringify(war)}, expected exactly ${JSON.stringify(EXPECTED_WAR)}`);
 }
+// One content script: YouTube and top-level youtube-nocookie.com pages, never accounts.youtube.com (Google
+// sign-in), top frame only (embeds inside other sites never run it).
+const cs = manifest.content_scripts ?? [];
+const csOk =
+  cs.length === 1 &&
+  sameSet(cs[0].matches ?? [], ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*']) &&
+  sameSet(cs[0].exclude_matches ?? [], ['*://accounts.youtube.com/*']) &&
+  cs[0].all_frames !== true &&
+  cs[0].match_about_blank !== true;
+if (!csOk) errors.push(`manifest.json content_scripts are ${JSON.stringify(cs)}, expected one top-frame script on youtube.com and youtube-nocookie.com excluding accounts.youtube.com`);
 if (/\(DEV\)/.test(manifest.name ?? '')) errors.push(`manifest name is "${manifest.name}" (dev build?)`);
 
 function* walk(dir) {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { startBlocker, type BlockerEnv } from '@/lib/content/block';
+import { LEAVE_RETRY_MS, startBlocker, type BlockerEnv } from '@/lib/content/block';
 import { createToaster, HOST_STYLE, isToastPayload, TOAST_HOST_ATTR, TOAST_MS, type ToastEnv } from '@/lib/content/toast';
 
 // ---- Minimal fake DOM (the unit tests run in Node) ----
@@ -186,6 +186,7 @@ const listeners = new Map<string, Set<(e: Event) => void>>();
 function blockerEnv(media: unknown[], href = 'https://www.youtube.com/watch?v=a&t=1') {
   listeners.clear();
   const replace = vi.fn();
+  const timers = fakeTimers();
   const env: BlockerEnv = {
     doc: { querySelectorAll: () => media },
     win: {
@@ -195,9 +196,11 @@ function blockerEnv(media: unknown[], href = 'https://www.youtube.com/watch?v=a&
       },
       removeEventListener: (type, l) => void listeners.get(type)?.delete(l),
       location: { href, replace },
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
     },
   };
-  return { env, replace };
+  return { env, replace, timers };
 }
 
 const BLOCKED = 'chrome-extension://abc/blocked.html';
@@ -244,6 +247,21 @@ describe('blocker', () => {
     expect(blocker.blocked).toBe(false);
     blocker.block();
     expect(replace).toHaveBeenCalledTimes(2);
+  });
+
+  it('a cancelled navigation (page still here after LEAVE_RETRY_MS) lets the next block try again', () => {
+    const { env, replace, timers } = blockerEnv([]);
+    const blocker = startBlocker({ blockedUrl: BLOCKED, env });
+    blocker.block();
+    blocker.block(); // still leaving: no second navigation
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(timers.pending.size).toBe(1);
+    expect(LEAVE_RETRY_MS).toBe(3_000);
+    timers.runAll(); // the page is still here: "Leave site?" was answered with Stay
+    blocker.block();
+    expect(replace).toHaveBeenCalledTimes(2);
+    blocker.stop();
+    expect(timers.pending.size).toBe(0);
   });
 
   it('a broken media element does not stop the block; stop() removes the listeners', () => {
