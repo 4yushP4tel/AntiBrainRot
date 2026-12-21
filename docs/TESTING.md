@@ -206,7 +206,8 @@ The live tests never run in CI: they depend on the network, YouTube's A/B tests 
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push and pull request to `main` on `ubuntu-latest`:
+`.github/workflows/ci.yml` runs on every push and pull request to `main` on `ubuntu-24.04`
+(pinned: `ubuntu-latest` is Ubuntu 26.04, which Playwright 1.60.0 does not support; upgrade both together):
 
 1. Node from `.nvmrc`, with the npm cache.
 2. `npm ci`.

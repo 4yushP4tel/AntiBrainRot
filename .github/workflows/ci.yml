@@ -21,7 +21,9 @@ concurrency:
 jobs:
   verify:
     name: verify (typecheck, lint, unit, prod bundle, e2e)
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is Ubuntu 26.04, which the pinned Playwright 1.60.0 cannot install browsers for.
+    # Move to a newer image together with a Playwright upgrade.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Check out

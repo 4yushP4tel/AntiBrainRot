@@ -212,7 +212,7 @@ If Playwright says the browser is missing, run `npx playwright install chromium`
 | `npm run e2e:live` | Selector smoke tests against the real youtube.com (needs network; never run in CI). |
 | `npm run verify` | `npm run check` followed by `npm run e2e`. Run this before releasing. |
 
-**CI:** `.github/workflows/ci.yml` runs `npm run verify` on GitHub Actions (ubuntu-latest, Node from `.nvmrc`) for every
+**CI:** `.github/workflows/ci.yml` runs `npm run verify` on GitHub Actions (Ubuntu 24.04, Node from `.nvmrc`) for every
 push and pull request to `main`. On failure the Playwright report and traces are uploaded as the `playwright-report`
 artifact. Check runs with `gh run list` and `gh run view <id> --log-failed`.
 
