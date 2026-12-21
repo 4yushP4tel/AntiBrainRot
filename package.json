@@ -11,6 +11,7 @@
     "postinstall": "wxt prepare",
     "start": "bash scripts/run-local.sh",
     "launch": "node scripts/launch-chromium.mjs",
+    "install-local": "npm run check:prod && node scripts/install-local.mjs",
     "dev": "wxt",
     "dev:real": "bash scripts/dev-real-chrome.sh",
     "build": "wxt build",

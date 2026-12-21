@@ -5,8 +5,8 @@ This guide covers two things:
 1. [Running the extension on your own machine](#2-run-it-locally) (daily use, development, test browsers).
 2. [Shipping it to other people](#4-deploy-it-for-other-people) (Chrome Web Store, GitHub Release).
 
-Everything below reflects what exists in the repo today (version `0.1.0`, plan Step 3 done).
-Features that are planned but not built yet are listed in [Coming in later steps](#coming-in-later-steps).
+Everything below reflects what exists in the repo today (version `0.1.0`, plan Step 7 done).
+Testing is covered in [TESTING.md](TESTING.md), the privacy policy in [PRIVACY.md](PRIVACY.md).
 
 Paths like `/Users/you/code/AntiBrainRot` are examples. Replace them with wherever you cloned the repo.
 
@@ -54,54 +54,71 @@ All build output lives in the hidden, git-ignored `.output/` folder at the repo 
 
 | Folder | Built by | Manifest name |
 |---|---|---|
-| `.output/chrome-mv3` | `npm run build` (production) | `AntiBrainRot` |
+| `.output/chrome-mv3` | `npm run build` (production; also `check:prod`, `install-local`, `start`) | `AntiBrainRot` |
 | `.output/chrome-mv3-dev` | `npm run dev`, `npm run dev:real` (dev server) | `AntiBrainRot (DEV)` |
-| `.output/chrome-mv3-e2e` | `npm run build:e2e` (used by `npm run e2e`) | `AntiBrainRot (DEV)` |
+| `.output/chrome-mv3-e2e` | `npm run build:e2e` (used by `npm run e2e` and `npm run start -- --test`) | `AntiBrainRot (DEV)` |
 | `.output/antibrainrot-<version>-chrome.zip` | `npm run zip` | `AntiBrainRot` |
 
-These paths are defined once in `scripts/paths.mjs`.
+These paths are defined once in `scripts/paths.mjs`. `npm run install-local` copies the production build out of
+`.output` to `~/AntiBrainRot-extension` (way A below).
 
 ## 2. Run it locally
 
-Pick one of three ways:
+Pick one of these ways:
 
-| Way | Command | Browser | Auto-reload on code changes |
-|---|---|---|---|
-| A. Daily use | `npm run build` | Your normal Chrome | No (rebuild + reload by hand) |
-| B. Development in your real Chrome | `npm run dev:real` | Your normal Chrome | Yes |
-| C. Separate browser windows | `npm run dev` or `npm run start` | A separate Chrome or Chromium profile | `dev`: yes, `start`: no |
+| Way | Command | Browser | Auto-reload on code changes | Runs in the background |
+|---|---|---|---|---|
+| A. Daily use (recommended) | `npm run install-local` | Your normal Chrome | No (run it again + reload) | Nothing |
+| B. Development in your real Chrome | `npm run dev:real` | Your normal Chrome | Yes | The dev server, while you develop |
+| C. Separate browser windows | `npm run start` (Chromium), `npm run start -- --browser chrome` | A separate Chromium or Chrome profile | `chrome`: yes, `chromium`: no | Only while the window is open |
 
-### A. Daily use in your own Chrome (production build)
+### A. Daily use in your own Chrome (`npm run install-local`)
 
-1. Build the production extension:
+This installs the production build into a normal, visible folder that Chrome loads directly. Nothing keeps running
+afterwards: no dev server, no terminal.
+
+1. Build, check and copy the extension:
 
    ```bash
-   npm run build
+   npm run install-local
    ```
 
-   This writes `.output/chrome-mv3`.
-2. Open `chrome://extensions` in Chrome.
-3. Turn on **Developer mode** (toggle in the top right).
-4. Click **Load unpacked** and select the folder `<repo>/.output/chrome-mv3`
-   (for example `/Users/you/code/AntiBrainRot/.output/chrome-mv3`).
+   This runs `npm run check:prod` (production build plus the bundle check) and then copies `.output/chrome-mv3` to
+   `~/AntiBrainRot-extension` (for example `/Users/you/AntiBrainRot-extension`). To use another folder:
 
-   **macOS tip:** `.output` is a hidden folder, so the file dialog does not show it by default. Either:
-   - press **Cmd+Shift+.** (period) in the dialog to show hidden files, or
-   - press **Cmd+Shift+G** and paste the absolute path, for example `/Users/you/code/AntiBrainRot/.output/chrome-mv3`.
-5. Open (or refresh) a YouTube tab. Thumbnails, Shorts, the home feed and related videos are hidden.
+   ```bash
+   ABR_INSTALL_DIR=/path/to/folder npm run install-local
+   ```
+2. One time only: open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked** and
+   select the folder it printed (`~/AntiBrainRot-extension`). The card is named **AntiBrainRot**.
+3. Open (or refresh) a YouTube tab. Thumbnails, Shorts, the home feed and related videos are hidden and your time is
+   counted.
+4. If the **AntiBrainRot (DEV)** card is also loaded (from way B), turn it off. Only one build should run at a time,
+   otherwise both count and block.
 
 **After pulling new changes:**
 
 ```bash
 git pull
-npm install        # only needed if package.json changed
-npm run build
+npm run install-local     # `npm ci` first if package-lock.json changed
 ```
 
-Then click the **reload** icon (circular arrow) on the AntiBrainRot card in `chrome://extensions` and refresh your YouTube tabs.
+Then click the **reload** icon (circular arrow) on the AntiBrainRot card in `chrome://extensions` and refresh your
+YouTube tabs.
 
-Keep the folder where it is. Chrome derives the ID of an unpacked extension from its folder path, so loading it from a
-different folder creates a "new" extension with fresh settings.
+How it is safe to run again and again:
+
+- The folder is replaced as a whole: the new build is copied to a temporary folder next to it and swapped in with
+  renames, so Chrome never sees a half-written folder.
+- It only ever replaces an empty folder or an earlier AntiBrainRot install (a folder whose `manifest.json` is named
+  `AntiBrainRot`). Any other existing folder makes it stop with an error and nothing is changed. It also refuses your
+  home folder itself and anything inside the repo's `.output`.
+- Keep the folder where it is. Chrome derives the ID of an unpacked extension from its folder path, so loading it from
+  a different folder creates a "new" extension with fresh settings and usage.
+
+Alternative without copying: `npm run start -- --browser manual` builds and prints the path of `.output/chrome-mv3`
+to load instead. That folder is hidden on macOS and is rewritten by every `npm run build` (including `npm run check`
+and `npm run verify`), so `install-local` is the better choice for daily use.
 
 ### B. Development with auto-reload in your real Chrome
 
@@ -114,8 +131,12 @@ Use this when you are changing code and want to see it in the Chrome you normall
    ```
 
    It prints the folder to load (`<repo>/.output/chrome-mv3-dev`) and does **not** open a browser.
-2. One time only: `chrome://extensions` > **Developer mode** on > **Load unpacked** > select `<repo>/.output/chrome-mv3-dev`
-   (same hidden-folder tip as above). The card is named **AntiBrainRot (DEV)**.
+2. One time only: `chrome://extensions` > **Developer mode** on > **Load unpacked** > select `<repo>/.output/chrome-mv3-dev`.
+   The card is named **AntiBrainRot (DEV)**.
+
+   **macOS tip:** `.output` is a hidden folder, so the file dialog does not show it by default. Either press
+   **Cmd+Shift+G** and paste the absolute path (for example `/Users/you/code/AntiBrainRot/.output/chrome-mv3-dev`), or
+   press **Cmd+Shift+.** (period) to show hidden files.
 3. Edit code. WXT rebuilds and reloads the extension automatically. Refresh YouTube tabs to pick up content-script changes if they do not update on their own.
 4. Stop with **Ctrl+C**.
 
@@ -123,52 +144,44 @@ Caveats:
 
 - If `wxt.config.ts` changes, or you stop and restart the dev server, the loaded extension loses its connection to the
   dev server. Click the **reload** icon on the AntiBrainRot (DEV) card once and it works again.
-- Do not keep the dev build and the production build loaded at the same time. Both would act on YouTube (and, once
-  time limits exist, both would count and block). Disable or remove one of them in `chrome://extensions`.
+- Do not keep the dev build and the production build enabled at the same time. Both would act on YouTube, count time
+  and block. Turn one of them off in `chrome://extensions`.
 - The dev build has extra permissions (`tabs`, `scripting`, `http://localhost/*`) that WXT needs for hot reload.
   The production build does not (this is enforced by `npm run check:prod`).
+- The dev build accepts limits in seconds and has test hooks; [TESTING.md](TESTING.md) has the real-Chrome checklist.
 
-### C. Separate browser windows
+### C. Separate browser windows (`npm run start`)
 
-These keep your normal Chrome untouched.
+These keep your normal Chrome untouched. `npm run start` (`scripts/run-local.sh`, works from any folder) always:
 
-**`npm run dev`** (WXT dev server + its own Chrome window)
+1. Checks that Node is 22.4 or newer.
+2. Runs `npm ci` if `node_modules/` is missing or does not match `package-lock.json` (otherwise skips it).
+3. Builds the right flavour, then opens the chosen browser.
 
-```bash
-npm run dev
-```
-
-- Starts the same dev server as `dev:real` (writes `.output/chrome-mv3-dev`, auto-reloads) and opens Google Chrome
-  with a **separate profile** stored at `<repo>/.profiles/wxt-chrome`, with AntiBrainRot (DEV) already loaded.
-- You are signed out of YouTube in that profile until you sign in there. The profile persists between runs.
-- Chrome is expected at `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. On another OS or install
-  location, set `ABR_CHROME_BIN=/path/to/chrome` before running.
-- Stop with **Ctrl+C** in the terminal.
-
-**`npm run start`** (one command: install, build, open Chromium)
+Options (note the `--` that passes them through npm):
 
 ```bash
-npm run start
+npm run start -- --help
+npm run start                              # same as --browser chromium
+npm run start -- --browser chromium        # Playwright's Chromium, production build
+npm run start -- --browser chromium --test # Playwright's Chromium, test build (limits in seconds)
+npm run start -- --browser chrome          # WXT dev server + Google Chrome with its own profile
+npm run start -- --browser manual          # build, then print the folder to Load unpacked
+npm run start -- --browser manual --test   # same for the test build
 ```
 
-What `scripts/run-local.sh` does today:
+| Option | What happens |
+|---|---|
+| `--browser chromium` (default) | Builds `.output/chrome-mv3` and opens **Playwright's Chromium** (not Google Chrome) with it loaded and `https://www.youtube.com/` open. Uses a persistent profile at `<repo>/.profiles/chromium`, so sign-ins and settings survive between runs. Runs until you close the window (or press Ctrl+C). |
+| `--browser chrome` | Runs `npm run dev`: the WXT dev server (writes `.output/chrome-mv3-dev`, auto-reloads) opens Google Chrome with a **separate profile** at `<repo>/.profiles/wxt-chrome` and AntiBrainRot (DEV) loaded. Chrome is expected at `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`; elsewhere set `ABR_CHROME_BIN=/path/to/chrome`. Stop with Ctrl+C. Do not run it while `npm run dev:real` is running (both use the same dev output folder). |
+| `--browser manual` | Builds and prints the absolute path to load with **Load unpacked**, with the steps (including the macOS hidden-folder tip). Opens nothing. |
+| `--test` | Uses the e2e build (`.output/chrome-mv3-e2e`, named AntiBrainRot (DEV)): the settings page accepts limits in seconds (minimum 5 s) and has a Developer panel. For quick manual tests, not for daily use. With `--browser chrome` it changes nothing, because the dev server build already accepts seconds. |
 
-1. Checks that Node is 22.4 or newer (exits with an error otherwise).
-2. Runs `npm install` if `node_modules/` does not exist.
-3. Runs `npm run build` (production build into `.output/chrome-mv3`).
-4. Runs `npm run launch` (below).
+If Playwright says the browser is missing, run `npx playwright install chromium` once.
 
-**`npm run launch`** (open Chromium with the existing production build)
-
-```bash
-npm run launch
-```
-
-- Opens **Playwright's Chromium** (not Google Chrome) with `.output/chrome-mv3` loaded and `https://www.youtube.com/` open.
-- Uses a persistent profile at `<repo>/.profiles/chromium`, so sign-ins and settings survive between runs.
-- Fails with "No built extension ... Run `npm run build` first." if there is no build yet.
-- Set `ABR_EXT_DIR` to load a different build, for example `ABR_EXT_DIR=.output/chrome-mv3-e2e npm run launch`.
-- Close the window to exit.
+**`npm run launch`** opens Chromium with an existing build without rebuilding: `npm run launch` (production build),
+`npm run launch -- --test` (e2e build), `npm run launch -- --url https://www.youtube.com/results?search_query=cats`.
+`ABR_EXT_DIR=<folder> npm run launch` loads any other build folder.
 
 ### Other useful bits
 
@@ -179,22 +192,15 @@ npm run launch
 
 | Symptom | Fix |
 |---|---|
-| Nothing is hidden on YouTube | Click **reload** on the extension card in `chrome://extensions`, then refresh the YouTube tab. Check the extension is enabled and only one AntiBrainRot build is loaded. |
+| Nothing is hidden on YouTube | Click **reload** on the extension card in `chrome://extensions`, then refresh the YouTube tab. Check the extension is enabled and only one AntiBrainRot build is enabled. |
 | "Extension context invalidated" in the console of an old tab | The extension was reloaded under that tab. Refresh the tab. |
 | Errors from the background script | On the extension card, click the **service worker** link to open its DevTools console. |
 | Errors from the content script | Open DevTools on the YouTube tab (Cmd+Option+I) and check the Console. |
-| Load unpacked dialog does not show `.output` | Press Cmd+Shift+. or use Cmd+Shift+G and paste the path (see way A). |
+| `install-local` says the folder "does not look like an earlier AntiBrainRot install" | The target folder has other files in it. Pick another folder with `ABR_INSTALL_DIR`, or empty that folder yourself. |
+| Load unpacked dialog does not show `.output` | Press Cmd+Shift+. or use Cmd+Shift+G and paste the path (see way B). |
 | `npm run dev:real` changes not showing | See the caveats in way B: reload the extension card once. |
 | Playwright says Chromium is not installed | Run `npx playwright install chromium`. |
-
-### Coming in later steps
-
-The project is built in steps (see `docs/PLAN.md`). Not built yet:
-
-- **Step 7:** `npm run start -- --browser chromium|chrome|manual` (choose the browser or just print the Load unpacked
-  path) and `--test` (limits in seconds for quick manual testing), a CI workflow, plus `docs/TESTING.md` and `docs/PRIVACY.md`.
-
-This guide will be updated when those land.
+| "The profile ... is already in use" from `npm run start` | Another AntiBrainRot Chromium window is still open. Close it first. |
 
 ## 3. Checks and tests
 
@@ -203,7 +209,15 @@ This guide will be updated when those land.
 | `npm run check` | Typecheck, lint, unit tests, then a production build plus `scripts/check-prod-bundle.mjs` (fails if dev hooks or extra permissions leak into the prod build). |
 | `npm test` | Vitest unit tests only (`npm run test:watch` to keep them running, `npm run test:coverage` for coverage). |
 | `npm run e2e` | Builds `.output/chrome-mv3-e2e` and runs the Playwright end-to-end tests in headless Chromium against local YouTube fixtures (`npm run e2e:headed` to watch). |
+| `npm run e2e:live` | Selector smoke tests against the real youtube.com (needs network; never run in CI). |
 | `npm run verify` | `npm run check` followed by `npm run e2e`. Run this before releasing. |
+
+**CI:** `.github/workflows/ci.yml` runs `npm run verify` on GitHub Actions (ubuntu-latest, Node from `.nvmrc`) for every
+push and pull request to `main`. On failure the Playwright report and traces are uploaded as the `playwright-report`
+artifact. Check runs with `gh run list` and `gh run view <id> --log-failed`.
+
+[TESTING.md](TESTING.md) explains the test layers, how YouTube is faked, the test hooks, the real-Chrome checklist and
+what to do when YouTube changes its markup.
 
 ## 4. Deploy it for other people
 
@@ -271,8 +285,8 @@ Users get one-click install and automatic updates. Every version goes through Go
    - **Web-accessible block page:** `blocked.html` is web-accessible to all sites (`<all_urls>`) so a YouTube link
      followed from any website lands on the block page. Trade-off to mention in the privacy policy: any website can
      detect that AntiBrainRot is installed by trying to load that page. No data is exposed through it.
-   - **Privacy policy URL:** required. The repo is private, so the policy needs a public URL, for example
-     `docs/PRIVACY.md` (planned for Step 7) published through GitHub Pages from a public repo, or a public gist.
+   - **Privacy policy URL:** required. The policy is [`docs/PRIVACY.md`](PRIVACY.md). The repo is private, so it
+     needs a public URL, for example published through GitHub Pages from a public repo, or a public gist.
 4. **Distribution** tab, visibility:
    - **Public:** anyone can find and install it.
    - **Unlisted:** only people with the link can install it.
@@ -378,8 +392,8 @@ diagnostics). The production build has neither.
 
 **Where is my data stored?**
 Locally, in `chrome.storage.local` inside your Chrome profile. Nothing is sent to any server. Each build (dev, prod)
-and each Chrome profile has its own separate storage.
+and each Chrome profile has its own separate storage. Details: [PRIVACY.md](PRIVACY.md).
 
 **Why do I see two AntiBrainRot entries?**
-You have both the dev build (`AntiBrainRot (DEV)`, from `.output/chrome-mv3-dev`) and the production build loaded.
-Keep only one enabled.
+You have both the dev build (`AntiBrainRot (DEV)`, from `.output/chrome-mv3-dev`) and the production build
+(`AntiBrainRot`, from `~/AntiBrainRot-extension` or `.output/chrome-mv3`) loaded. Keep only one enabled.
