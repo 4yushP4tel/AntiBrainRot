@@ -24,3 +24,40 @@ export function isExtensionPage(url: string | undefined, extensionId: string, pa
     return false;
   }
 }
+
+/** Registrable domains that are blocked while a limit is active (each with all of its subdomains). */
+export const BLOCKED_DOMAINS: readonly string[] = Object.freeze(['youtube.com', 'youtu.be', 'youtube-nocookie.com']);
+
+/** Match patterns of every tab that must leave while blocked (the extension's three host permissions). */
+export const BLOCKABLE_TAB_PATTERNS: readonly string[] = Object.freeze([
+  '*://*.youtube.com/*',
+  '*://youtu.be/*',
+  '*://*.youtube-nocookie.com/*',
+]);
+
+/** Whether `url` is an http(s) URL on one of `BLOCKED_DOMAINS` (or a subdomain of one). */
+export function isBlockableUrl(url: string | undefined | null): boolean {
+  if (!url) return false;
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol !== 'https:' && protocol !== 'http:') return false;
+    return BLOCKED_DOMAINS.some((d) => hostname === d || hostname.endsWith(`.${d}`));
+  } catch {
+    return false;
+  }
+}
+
+/** The blocked page URL, remembering where the tab came from (`?from=`) when that was a blockable URL. */
+export function blockedPageUrl(blockedUrl: string, from?: string | null): string {
+  return isBlockableUrl(from) ? `${blockedUrl}?from=${encodeURIComponent(from as string)}` : blockedUrl;
+}
+
+/**
+ * The URL the blocked page may link back to: the `from` query parameter of `search`, only when it is an
+ * http(s) URL on a blocked domain (never `javascript:`, another site, or anything malformed). Null otherwise.
+ */
+export function returnUrlFromSearch(search: string): string | null {
+  const from = new URLSearchParams(search).get('from');
+  if (!from || !isBlockableUrl(from)) return null;
+  return new URL(from).href;
+}

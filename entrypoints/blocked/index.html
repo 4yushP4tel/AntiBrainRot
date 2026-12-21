@@ -3,10 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>YouTube blocked - AntiBrainRot</title>
+    <link rel="icon" href="/icon/32.png" />
+    <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <main id="app"></main>
+    <main class="card" data-testid="blocked" data-state="loading">
+      <img class="logo" src="/icon/128.png" alt="" width="72" height="72" />
+
+      <section class="when-blocked" aria-live="polite">
+        <h1 data-testid="heading">YouTube is blocked</h1>
+        <ul class="reasons" data-testid="reasons"></ul>
+        <p class="until">Available again at <strong data-testid="until">-</strong></p>
+        <p class="countdown" data-testid="countdown" role="timer" aria-label="Time left">-</p>
+      </section>
+
+      <section class="when-available" aria-live="polite">
+        <h1 data-testid="available">YouTube is available again</h1>
+        <p><a data-testid="return-link" href="https://www.youtube.com/">Back to YouTube</a></p>
+      </section>
+
+      <p class="used">Used today: <span data-testid="used">-</span></p>
+      <p class="error" data-testid="error" hidden></p>
+    </main>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

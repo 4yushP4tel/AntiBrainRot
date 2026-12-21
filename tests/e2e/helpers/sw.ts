@@ -46,3 +46,11 @@ export async function fireAlarms(serviceWorker: Worker): Promise<StatusSnapshot>
   await hook(serviceWorker);
   return serviceWorker.evaluate(() => (globalThis.__abrTest as Hook).fireAlarms());
 }
+
+/** Ids of the extension's open system notifications. */
+export async function notificationIds(serviceWorker: Worker): Promise<string[]> {
+  return serviceWorker.evaluate(async () => {
+    const { chrome } = globalThis as unknown as { chrome: { notifications: { getAll(): Promise<Record<string, boolean>> } } };
+    return Object.keys(await chrome.notifications.getAll());
+  });
+}

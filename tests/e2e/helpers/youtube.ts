@@ -16,6 +16,7 @@ const PNG = Buffer.from(
 );
 
 function fixtureFor(pathname: string): string {
+  if (pathname.startsWith('/embed/')) return 'embed.html';
   if (pathname === '/') return 'home.html';
   if (pathname === '/results') return 'search.html';
   if (pathname === '/watch') return 'watch.html';
@@ -27,18 +28,32 @@ function fixtureFor(pathname: string): string {
 export interface YouTubeServer {
   /** Every main-frame navigation URL the fake YouTube server received, in order. */
   navigations: string[];
+  /** Every embed (`/embed/...`) request on youtube.com / youtube-nocookie.com, in order. */
+  embeds: string[];
 }
+
+/** The fake third-party site (links to YouTube and two embeds), served at https://example.com/. */
+export const HOST_URL = 'https://example.com/';
 
 /**
  * Serves the HTML fixtures at real YouTube URLs (so the content script matches) and a placeholder image
  * for thumbnail/avatar hosts. Any other request is aborted: tests never touch the network.
  */
 export async function serveYouTube(context: BrowserContext): Promise<YouTubeServer> {
-  const server: YouTubeServer = { navigations: [] };
+  const server: YouTubeServer = { navigations: [], embeds: [] };
   await context.route('**/*', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.hostname === 'www.youtube.com' || url.hostname === 'm.youtube.com') {
+    const host = url.hostname;
+    if (/^(www\.|m\.|music\.)?youtube(-nocookie)?\.com$/.test(host) && url.pathname.startsWith('/embed/')) {
+      server.embeds.push(url.href);
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(PAGES_DIR, 'embed.html'), 'utf8') });
+    } else if (host === 'youtu.be') {
+      if (request.isNavigationRequest()) server.navigations.push(url.href);
+      await route.fulfill({ status: 301, headers: { location: `https://www.youtube.com/watch?v=${url.pathname.slice(1)}` } });
+    } else if (host === 'example.com') {
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(PAGES_DIR, 'host.html'), 'utf8') });
+    } else if (host === 'www.youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
       if (request.isNavigationRequest()) server.navigations.push(url.href);
       const html = fs.readFileSync(path.join(PAGES_DIR, fixtureFor(url.pathname)), 'utf8');
       await route.fulfill({ contentType: 'text/html; charset=utf-8', body: html.replace('/*COMMON*/', COMMON_CSS) });
@@ -79,4 +94,44 @@ export function dynamicRules(serviceWorker: Worker) {
 /** `data-abr-off` on <html> (null when absent). */
 export function offAttr(page: Page) {
   return page.evaluate(() => document.documentElement.getAttribute('data-abr-off'));
+}
+
+interface CdpNode {
+  nodeType: number;
+  nodeName: string;
+  nodeValue?: string;
+  attributes?: string[];
+  children?: CdpNode[];
+  shadowRoots?: (CdpNode & { shadowRootType?: string })[];
+}
+
+/**
+ * Text of the warning toast, read through the DevTools protocol (which, unlike the page and Playwright
+ * locators, can see into a CLOSED shadow root). Null when no toast is shown. `mode` is the shadow root type.
+ */
+export async function readToast(page: Page): Promise<{ text: string; mode: string | undefined } | null> {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { root } = (await cdp.send('DOM.getDocument', { depth: -1, pierce: true })) as { root: CdpNode };
+    const find = (node: CdpNode): CdpNode | null => {
+      if (node.attributes?.includes('data-abr-toast')) return node;
+      for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) {
+        const hit = find(child);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const host = find(root);
+    if (!host) return null;
+    const texts: string[] = [];
+    const collect = (node: CdpNode) => {
+      if (node.nodeName === 'STYLE') return;
+      if (node.nodeType === 3 && node.nodeValue?.trim()) texts.push(node.nodeValue.trim());
+      for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) collect(child);
+    };
+    collect(host);
+    return { text: texts.join(' '), mode: host.shadowRoots?.[0]?.shadowRootType };
+  } finally {
+    await cdp.detach();
+  }
 }

@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BackgroundPush } from '@/types/messages';
-import { createPushQueue, pushToPages, pushToYouTubeTabs, type NotifyApi } from '@/lib/background/notify';
+import {
+  createPushQueue,
+  pushToPages,
+  pushToYouTubeTabs,
+  showWarningNotification,
+  WARNING_NOTIFICATION_ID,
+  type NotifyApi,
+} from '@/lib/background/notify';
 
 const push = (seq: number): BackgroundPush => ({ type: 'config', config: {} as never, stamp: { epoch: 'e', seq } });
 
@@ -59,5 +66,36 @@ describe('notify', () => {
     const q = createPushQueue({ ...a, sendToPages: () => Promise.reject(new Error('x')) });
     expect(await q.toPages(push(1))).toBe(false);
     expect(await q.toTabs(push(2))).toBe(1);
+  });
+
+  it('run() executes other tab work in the same order and falls back on failure', async () => {
+    const order: string[] = [];
+    const a = api({ queryTabs: vi.fn(async () => [{ id: 1 }]) });
+    const q = createPushQueue({ ...a, sendToTab: vi.fn(async () => void order.push('push')) });
+    const results = await Promise.all([
+      q.toTabs(push(1)),
+      q.run(async () => {
+        order.push('task');
+        return 5;
+      }, 0),
+      q.run(() => Promise.reject(new Error('boom')), -1),
+      q.toTabs(push(2)),
+    ]);
+    expect(order).toEqual(['push', 'task', 'push']);
+    expect(results).toEqual([1, 5, -1, 1]);
+  });
+});
+
+describe('showWarningNotification', () => {
+  it('creates one replaceable basic notification with the brain icon and no buttons', async () => {
+    const create = vi.fn(async () => 'id');
+    await showWarningNotification({ title: 'T', body: 'B', level: 'warn' }, { create }, 'chrome-extension://x/icon/128.png');
+    expect(create).toHaveBeenCalledWith(WARNING_NOTIFICATION_ID, {
+      type: 'basic',
+      iconUrl: 'chrome-extension://x/icon/128.png',
+      title: 'T',
+      message: 'B',
+      priority: 1,
+    });
   });
 });

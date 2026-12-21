@@ -1,0 +1,125 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f7;
+  --card: #ffffff;
+  --text: #1d2129;
+  --muted: #5b6270;
+  --accent: #6d4aff;
+  --border: rgba(0, 0, 0, 0.08);
+  font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111317;
+    --card: #1b1e24;
+    --text: #eceef2;
+    --muted: #9aa1ad;
+    --accent: #a48bff;
+    --border: rgba(255, 255, 255, 0.08);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.card {
+  width: min(480px, 100%);
+  padding: 40px 36px 32px;
+  border-radius: 20px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.08);
+  text-align: center;
+}
+
+.logo {
+  display: block;
+  margin: 0 auto 20px;
+}
+
+h1 {
+  font-size: 24px;
+  font-weight: 650;
+  margin: 0 0 16px;
+}
+
+.reasons {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 20px;
+  color: var(--muted);
+}
+
+.reasons li + li {
+  margin-top: 4px;
+}
+
+.reasons strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.until {
+  margin: 0;
+  color: var(--muted);
+}
+
+.until strong {
+  color: var(--text);
+}
+
+.countdown {
+  margin: 4px 0 24px;
+  font-size: 44px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.used {
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.when-available a {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.when-available p {
+  margin: 0 0 24px;
+}
+
+.error {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: #d93025;
+}
+
+/* Only the section for the current state is shown (nothing at all until the first status arrives). */
+.card .when-blocked,
+.card .when-available {
+  display: none;
+}
+
+.card[data-state='blocked'] .when-blocked,
+.card[data-state='available'] .when-available {
+  display: block;
+}

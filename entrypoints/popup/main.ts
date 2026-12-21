@@ -1,7 +1,9 @@
 // Popup: read-only status (no inputs; limits are changed on the options page only).
 import { browser } from 'wxt/browser';
 import type { StatusSnapshot } from '@/types/state';
-import { formatClock, formatDuration } from '@/lib/core/time';
+import { formatDuration } from '@/lib/core/time';
+import { endClock } from '@/lib/shared/blocked-view';
+import { blockReasonLines } from '@/lib/shared/status-text';
 import { createStampGate, isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
 
 const REFRESH_MS = 1_000;
@@ -10,12 +12,15 @@ const field = (id: string) => document.querySelector<HTMLElement>(`[data-testid=
 
 function render(status: StatusSnapshot): void {
   const phase = field('phase');
+  const block = status.phase === 'blocked' ? status.block : null;
   if (phase) {
     phase.dataset.phase = status.phase;
-    phase.textContent =
-      status.phase === 'blocked' && status.block
-        ? `Blocked until ${formatClock(status.block.until)} (${status.block.reasons.join(' + ')})`
-        : 'Counting while a YouTube tab is visible';
+    phase.textContent = block ? `Blocked until ${endClock(block.until, status.now)}` : 'Counting while a YouTube tab is visible';
+  }
+  const reason = field('reason');
+  if (reason) {
+    reason.hidden = !block;
+    reason.textContent = block ? blockReasonLines(block).join('. ') : '';
   }
   const { limits } = status.settings;
   const set = (id: string, text: string) => {

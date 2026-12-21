@@ -1,15 +1,17 @@
 // Background orchestration: every message, alarm and startup goes through `evaluateAndApply`, which runs
 // inside the store's queue: load (sanitized) → optional update → evaluate → write → DNR rules → wake alarm
 // → pushes. Browser APIs are injected so this is unit-testable.
-import type { ContentConfig, HeartbeatReason } from '@/types/content';
+import type { ContentConfig, HeartbeatReason, ToastPayload } from '@/types/content';
 import type { BackgroundPush, HeartbeatResponse, PushStamp, SaveSettingsResponse } from '@/types/messages';
 import type { BuildFlavor, Settings } from '@/types/settings';
-import type { EvaluateResult, StatusSnapshot, UsageState } from '@/types/state';
+import type { EvaluateResult, Phase, StatusSnapshot, UsageState } from '@/types/state';
 import { applyHeartbeat, applyTabGone } from '@/lib/core/accounting';
 import { timingFor } from '@/lib/core/constants';
 import { applySettingsChange, computeStatus, evaluate, msUntilLimit } from '@/lib/core/evaluate';
 import { sanitizeSettings } from '@/lib/core/settings';
+import { warningToast } from '@/lib/shared/status-text';
 import type { RuleInputs } from './blocking';
+import type { BlockPush } from './enforce';
 import { now as clockNow, toRealTime } from './clock';
 import type { Store, StoreSnapshot } from './store';
 
@@ -37,6 +39,13 @@ export interface ControllerDeps {
   pushToTabs(push: BackgroundPush): Promise<unknown>;
   /** Push to open extension pages (fire and forget; same queue as `pushToTabs`). */
   pushToPages(push: BackgroundPush): Promise<unknown>;
+  /**
+   * Called once per transition to blocked: send the `block` push and get every tab off YouTube (same queue
+   * as the pushes; see lib/background/enforce.ts).
+   */
+  enforceBlock(push: BlockPush): Promise<unknown>;
+  /** System notification for a warning (only called when `settings.warnings.systemNotification` is on). */
+  showNotification(toast: ToastPayload): Promise<unknown>;
   /** Wall clock (tests). */
   wall?: () => number;
   /** Stamp epoch of this worker (tests); random by default. */
@@ -69,6 +78,11 @@ export function createController(deps: ControllerDeps): Controller {
   // Last pushed values in this worker's life (a restarted worker pushes once more: harmless).
   let lastStatusKey: string | null = null;
   let lastConfigKey: string | null = null;
+  /**
+   * Phase applied last in this worker's life. A worker that starts while blocked (null → blocked) enforces
+   * the block once more, which is harmless (no YouTube tab should be open) and catches tabs that slipped through.
+   */
+  let lastPhase: Phase | null = null;
   const epoch = deps.epoch ?? Math.random().toString(36).slice(2);
   let seq = 0;
 
@@ -99,8 +113,16 @@ export function createController(deps: ControllerDeps): Controller {
       void quietly('status push', deps.pushToTabs({ type: 'status', status, stamp }));
       void quietly('status push (pages)', deps.pushToPages({ type: 'status', status, stamp }));
     }
-    // Step 5 shows these (toast / notification); the ledger already recorded them as fired.
-    for (const event of result.warnings) void quietly('warning push', deps.pushToTabs({ type: 'warning', event, stamp }));
+    const enteredBlock = status.phase === 'blocked' && lastPhase !== 'blocked';
+    lastPhase = status.phase;
+    if (enteredBlock && status.block) void quietly('block', deps.enforceBlock({ type: 'block', block: status.block, stamp }));
+
+    // The ledger already recorded these as fired, so each shows once (toast and/or system notification).
+    for (const event of result.warnings) {
+      const toast = warningToast(event, settings);
+      if (settings.warnings.inPageToast) void quietly('warning push', deps.pushToTabs({ type: 'warning', event, toast, stamp }));
+      if (settings.warnings.systemNotification) void quietly('notification', deps.showNotification(toast));
+    }
   }
 
   function evaluateAndApply(_trigger: string, update?: Update): Promise<Evaluation> {
@@ -125,6 +147,11 @@ export function createController(deps: ControllerDeps): Controller {
     const result = await evaluateAndApply(`heartbeat:${reason}`, (s) => ({
       usage: applyHeartbeat(s.usage, { tabId, visible, now: s.now }, s.settings, flavor),
     }));
+    // A "blocked" answer makes the tab leave for the blocked page: stop counting it right away (its
+    // pagehide beat is often lost on that cross-process navigation).
+    if (result.status.phase === 'blocked') {
+      void tabGone(tabId).catch((error: unknown) => console.error('[abr] tab-gone failed', error));
+    }
     return {
       status: result.status,
       config: contentConfig(result.status.settings),

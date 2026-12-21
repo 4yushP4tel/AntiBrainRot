@@ -1,12 +1,20 @@
 import { defineBackground } from '#imports';
 import { browser } from 'wxt/browser';
 import { SETTINGS_STORAGE_KEY } from '@/lib/core/settings';
-import { syncRules } from '@/lib/background/blocking';
+import { BLOCKED_PAGE_PATH, syncRules } from '@/lib/background/blocking';
 import { scheduleWake, WAKE_ALARM } from '@/lib/background/alarms';
 import { FLAVOR } from '@/lib/background/clock';
 import { createController } from '@/lib/background/controller';
 import { createDevHandler, createTestHook, type DevDeps } from '@/lib/background/dev';
-import { createPushQueue } from '@/lib/background/notify';
+import {
+  blockOpenTabs,
+  chromeEnforceApi,
+  guardNavigation,
+  redirectRemainingTabs,
+  SWEEP_DELAY_MS,
+  type BlockPush,
+} from '@/lib/background/enforce';
+import { createPushQueue, showWarningNotification } from '@/lib/background/notify';
 import { createRouter, type DevHandler, type MessageSender } from '@/lib/background/router';
 import { createStore, restrictStorageToTrustedContexts } from '@/lib/background/store';
 import { reviveOrphanedTabs, reviveOrphanedTabsOnce } from '@/lib/background/tabs';
@@ -18,14 +26,35 @@ export default defineBackground({
   main() {
     const store = createStore({ flavor: FLAVOR });
     const pushes = createPushQueue();
+    const blockedUrl = browser.runtime.getURL(BLOCKED_PAGE_PATH);
+    const isBlocked = async () => (await controller.getStatus()).phase === 'blocked';
+    const tabGone = (tabId: number) =>
+      controller.tabGone(tabId).catch((error: unknown) => console.error('[abr] tab-gone failed', error));
+
+    // Transition to blocked: block push (content scripts pause + leave), tabs.update for the rest, then a
+    // sweep for any page that did not leave. Tabs that left YouTube stop counting at once.
+    const enforceBlock = (push: BlockPush) =>
+      pushes.run(async () => {
+        const { acked, redirected } = await blockOpenTabs(push, blockedUrl);
+        for (const id of [...acked, ...redirected]) void tabGone(id);
+        setTimeout(() => {
+          void isBlocked()
+            .then((blocked) => (blocked ? redirectRemainingTabs(blockedUrl) : []))
+            .catch((error: unknown) => console.error('[abr] block sweep failed', error));
+        }, SWEEP_DELAY_MS);
+        return acked.length + redirected.length;
+      }, 0);
+
     const controller = createController({
       store,
       flavor: FLAVOR,
-      blockedUrl: browser.runtime.getURL('/blocked.html'),
+      blockedUrl,
       syncRules,
       scheduleWake: (when) => scheduleWake(when),
       pushToTabs: (push) => pushes.toTabs(push),
       pushToPages: (push) => pushes.toPages(push),
+      enforceBlock,
+      showNotification: (toast) => showWarningNotification(toast),
     });
 
     // Dev commands and the `__abrTest` hook exist only in non-production builds. The condition is a
@@ -79,6 +108,16 @@ export default defineBackground({
       if (reason === 'install' || reason === 'update') revive('installed');
     });
     browser.runtime.onStartup.addListener(() => evaluate('startup'));
+    // Fallback for navigations DNR does not catch (bfcache, YouTube's service worker, SPA navigations).
+    browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
+      if (!changeInfo.url) return;
+      void guardNavigation(tabId, changeInfo.url, {
+        isBlocked,
+        blockedUrl,
+        updateTab: chromeEnforceApi.updateTab,
+        tabGone,
+      }).catch((error: unknown) => console.error('[abr] navigation guard failed', error));
+    });
     browser.tabs.onRemoved.addListener((tabId) => {
       void controller.tabGone(tabId).catch((error: unknown) => console.error('[abr] tab-removed failed', error));
     });

@@ -21,7 +21,6 @@ export interface DevDeps {
   reload(): void;
   /** `reviveOrphanedTabs()` (lib/background/tabs.ts). */
   reviveTabs(): Promise<number[]>;
-  wall?: () => number;
 }
 
 type Obj = Record<string, unknown>;
@@ -43,7 +42,6 @@ function devSession(prev: SessionState, usedMs: number, t: number): SessionState
 
 export function createDevHandler(deps: DevDeps): (command: DevCommand) => Promise<unknown> {
   const { controller, flavor } = deps;
-  const wall = deps.wall ?? Date.now;
   const status = async (p: Promise<{ status: StatusSnapshot }>) => (await p).status;
 
   return async (command) => {
@@ -89,9 +87,11 @@ export function createDevHandler(deps: DevDeps): (command: DevCommand) => Promis
       }
       case 'dev:reset':
         return status(
-          controller.evaluateAndApply('dev', () => ({
+          // Fresh state at the load time of this evaluation (real time, offset dropped). Taking a later
+          // `wall()` would look like the clock going back and shift `dayResetsAt` before midnight.
+          controller.evaluateAndApply('dev', (s) => ({
             settings: defaultSettings(),
-            usage: initialUsageState(wall()),
+            usage: initialUsageState(s.now - s.devClockOffsetMs),
             devClockOffsetMs: 0,
           })),
         );

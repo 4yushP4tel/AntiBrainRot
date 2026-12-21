@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  BLOCKED_PAGE_PATH,
   buildRules,
   diffRules,
   RULE_IDS,
@@ -16,6 +17,20 @@ const SHORTS_RULE: DnrRule = {
   priority: 1,
   action: { type: 'redirect', redirect: { regexSubstitution: 'https://www.youtube.com/watch?v=\\2' } },
   condition: { regexFilter: '^https://(www|m)\\.youtube\\.com/shorts/([\\w-]+)', resourceTypes: ['main_frame'] },
+};
+
+const DOMAINS = ['youtube.com', 'youtu.be', 'youtube-nocookie.com'];
+const MAIN_FRAME_RULE: DnrRule = {
+  id: 1,
+  priority: 2,
+  action: { type: 'redirect', redirect: { extensionPath: '/blocked.html' } },
+  condition: { requestDomains: DOMAINS, resourceTypes: ['main_frame'] },
+};
+const SUB_FRAME_RULE: DnrRule = {
+  id: 2,
+  priority: 2,
+  action: { type: 'block' },
+  condition: { requestDomains: DOMAINS, resourceTypes: ['sub_frame'] },
 };
 
 /** Applies the redirect regex the way DNR does (first match replaced, \N → group N). */
@@ -36,8 +51,14 @@ describe('buildRules', () => {
     expect(buildRules({ blocked: false, hideShorts: false })).toEqual([]);
   });
 
-  it('drops the Shorts redirect while blocked (the block rules of Step 5 take over)', () => {
-    expect(buildRules({ blocked: true, hideShorts: true }).map((r) => r.id)).not.toContain(3);
+  it.each([true, false])('while blocked (hideShorts %s): page loads redirect, embeds blocked, no Shorts rule', (hideShorts) => {
+    expect(buildRules({ blocked: true, hideShorts })).toEqual([MAIN_FRAME_RULE, SUB_FRAME_RULE]);
+    expect(BLOCKED_PAGE_PATH).toBe('/blocked.html');
+  });
+
+  it('the block rules outrank the Shorts rule', () => {
+    const [main] = buildRules({ blocked: true, hideShorts: true });
+    expect(main?.priority).toBeGreaterThan(SHORTS_RULE.priority ?? 1);
   });
 
   it('returns fresh objects every call', () => {
@@ -83,6 +104,29 @@ describe('diffRules', () => {
 
   it('removes rules that are no longer wanted, including unknown ids', () => {
     expect(diffRules([SHORTS_RULE, other], [])).toEqual({ addRules: [], removeRuleIds: [3, 7] });
+  });
+
+  it('blocking: Shorts rule out, block rules in (one update)', () => {
+    expect(diffRules([SHORTS_RULE], buildRules({ blocked: true, hideShorts: true }))).toEqual({
+      addRules: [MAIN_FRAME_RULE, SUB_FRAME_RULE],
+      removeRuleIds: [3],
+    });
+  });
+
+  it('unblocking: block rules out, Shorts rule back only if Shorts are hidden', () => {
+    const blocked = buildRules({ blocked: true, hideShorts: true });
+    expect(diffRules(blocked, buildRules({ blocked: false, hideShorts: true }))).toEqual({
+      addRules: [SHORTS_RULE],
+      removeRuleIds: [1, 2],
+    });
+    expect(diffRules(blocked, buildRules({ blocked: false, hideShorts: false }))).toEqual({
+      addRules: [],
+      removeRuleIds: [1, 2],
+    });
+  });
+
+  it('staying blocked while the Shorts setting changes needs no update', () => {
+    expect(diffRules(buildRules({ blocked: true, hideShorts: true }), buildRules({ blocked: true, hideShorts: false }))).toBeNull();
   });
 
   it('replaces a changed rule atomically (remove + add of the same id)', () => {
@@ -135,6 +179,14 @@ describe('syncRules', () => {
       syncRules({ blocked: false, hideShorts: true }, dnr.api),
     ]);
     expect(results.filter(Boolean)).toHaveLength(3);
+    expect(dnr.rules()).toEqual([SHORTS_RULE]);
+  });
+
+  it('block → unblock round trip leaves exactly the Shorts rule', async () => {
+    const dnr = fakeDnr([SHORTS_RULE]);
+    await syncRules({ blocked: true, hideShorts: true }, dnr.api);
+    expect(dnr.rules().map((r) => r.id).sort()).toEqual([1, 2]);
+    await syncRules({ blocked: false, hideShorts: true }, dnr.api);
     expect(dnr.rules()).toEqual([SHORTS_RULE]);
   });
 

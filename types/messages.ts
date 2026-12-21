@@ -1,7 +1,7 @@
 // Runtime message contracts (type-only: no runtime code in this module).
 import type { LimitSettings, Settings } from './settings';
 import type { BlockInfo, StatusSnapshot, WarningEvent } from './state';
-import type { ContentConfig, HeartbeatReason } from './content';
+import type { ContentConfig, HeartbeatReason, ToastPayload } from './content';
 
 // ---- Requests (content/pages → background) ----
 
@@ -91,7 +91,8 @@ export interface PushStamp {
 
 export type BackgroundPush = (
   | { type: 'status'; status: StatusSnapshot }
-  | { type: 'warning'; event: WarningEvent }
+  /** `toast` is the text to show (already formatted by the background, which knows the settings). */
+  | { type: 'warning'; event: WarningEvent; toast: ToastPayload }
   | { type: 'block'; block: BlockInfo }
   | { type: 'config'; config: ContentConfig }
 ) & { stamp: PushStamp };
@@ -103,6 +104,14 @@ export interface TabPing {
 
 export interface TabPong {
   ok: true;
+}
+
+/**
+ * A live content script's answer to a `block` push. `blocked: true`: it paused its videos and is leaving
+ * the page. `blocked: false`: it already applied a newer status that is not blocked (stale push).
+ */
+export interface BlockAck {
+  blocked: boolean;
 }
 
 // ---- Dev bridge (non-production builds only) ----

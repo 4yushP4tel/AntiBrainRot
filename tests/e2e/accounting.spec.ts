@@ -83,7 +83,7 @@ test('the popup shows usage and what is left', async ({ context, serviceWorker, 
   await expect(popup.getByTestId('daily-left')).toHaveText('0s');
 });
 
-test('a limit lands on time (limit timer) and drops the Shorts rule while blocked', async ({ context, serviceWorker }) => {
+test('a limit lands on time (limit timer) and swaps the Shorts rule for the block rules while blocked', async ({ context, serviceWorker }) => {
   await expect.poll(() => dynamicRules(serviceWorker).then((r) => r.length)).toBe(1);
   await setLimits(serviceWorker, { dailyLimitMs: 5_000 });
   const start = Date.now();
@@ -94,11 +94,11 @@ test('a limit lands on time (limit timer) and drops the Shorts rule while blocke
   expect(status.dailyUsedMs).toBe(5_000);
   expect(status.block?.reasons).toEqual(['daily']);
   expect(elapsed).toBeLessThan(7_500);
-  await expect.poll(() => dynamicRules(serviceWorker)).toEqual([]);
+  await expect.poll(async () => (await dynamicRules(serviceWorker)).map((r) => r.id).sort()).toEqual([1, 2]);
 
   // Settings apply immediately even while blocked.
   await setLimits(serviceWorker, { dailyLimitMs: 60_000 });
-  await expect.poll(() => dynamicRules(serviceWorker).then((r) => r.length)).toBe(1);
+  await expect.poll(async () => (await dynamicRules(serviceWorker)).map((r) => r.id)).toEqual([3]);
 });
 
 test('cooldown: wake alarm at the cooldown end; dev clock and fired alarms unblock', async ({ serviceWorker }) => {

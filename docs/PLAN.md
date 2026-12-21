@@ -124,7 +124,7 @@ When green: `git add -A && git commit -m "<single line>" && git push`, no body, 
 - `git log` shows one-line commits authored by the user only, all pushed to the private repo.
 
 ## Risks
-YouTube DOM changes (fail-closed CSS + `@live` tests + SELECTORS.md); DNR may not catch navigations started from other sites (onUpdated fallback); late alarms (lazy re-evaluation); WXT runner may not load into Chrome 159 (fallback: Playwright Chromium / manual Load unpacked); testing in real Chrome affects the user's actual YouTube while the dev build is loaded; known escape hatches by design: settings page, disabling the extension, incognito (unless allowed), other browsers/profiles,
+YouTube DOM changes (fail-closed CSS + `@live` tests + SELECTORS.md); DNR redirects for navigations started from other sites need `blocked.html` web-accessible to all sites (otherwise Chrome's own error page, YouTube still blocked; see Step 5 probes); late alarms (lazy re-evaluation); WXT runner may not load into Chrome 159 (fallback: Playwright Chromium / manual Load unpacked); testing in real Chrome affects the user's actual YouTube while the dev build is loaded; known escape hatches by design: settings page, disabling the extension, incognito (unless allowed), other browsers/profiles,
 setting the system clock forward (no trusted time source; clock set back and time-zone changes are handled; see Session semantics).
 
 ## Status
@@ -135,7 +135,7 @@ setting the system clock forward (no trusted time source; clock set back and tim
 | 2 | `types/*` + `lib/core/*` | Done (116 unit tests, 100% statement/branch coverage on `lib/core`; review fixes: TZ-safe rollover, clock-back rebase, NaN fail-closed, warning re-arm, exact-allow-list prod check) |
 | 3 | Selectors, `hide.css`, flags, Shorts redirect | Done (real Chrome verified 2026-12-20) (fail-closed `hide.css`, `lib/content/{flags,shorts}.ts`, DNR Shorts rule id 3 in `lib/background/blocking.ts`; 173 unit tests, 12 e2e; selectors in `docs/SELECTORS.md`) |
 | 4 | Background store/clock/router, heartbeat, alarms, dev hooks | Done (`lib/background/{store,clock,router,controller,alarms,notify,dev}.ts`, `lib/content/{heartbeat,dev-bridge}.ts`, read-only popup; content script gets settings only by message; probes: `storage.local.setAccessLevel(TRUSTED_CONTEXTS)` works, `tabs.query({url})` works with host permissions only, headless Chromium cannot hide a tab (hidden-tab rule unit-tested), pagehide beat is lost on cross-process navigations (harmless, stale entry expires after MAX_GAP); 262 unit tests, 20 e2e) |
-| 5 | Warnings + blocking | Not started |
+| 5 | Warnings + blocking | Automated done, awaiting real-Chrome check (`lib/content/{toast,block}.ts`, `lib/background/enforce.ts`, block rules 1/2 in `lib/background/blocking.ts`, `lib/shared/{status-text,blocked-view}.ts`, blocked page, popup block reason; 378 unit tests, 38 e2e; probes below; one config change recommended: `blocked.html` web-accessible to `<all_urls>`, see Step 5 probes) |
 | 6 | Options page + popup | Not started |
 | 7 | Scripts, CI, TESTING/PRIVACY docs, README | Not started (minimal `start`/`launch`/`dev:real` scripts exist from Step 1; `docs/HOW_TO.md` written early, replaces RUNNING/DEPLOYMENT) |
 | 8 | `docs/main.md` + `docs/architecture.html` | Not started |
@@ -187,6 +187,21 @@ All rules live in pure functions (`now` is always a parameter); the background o
 - **Note:** with the defaults 60 / 60 / 60 min, a single session that starts the day hits the session cap and the daily
   budget at the same moment, so the block shows both reasons and lasts until midnight; the cooldown only matters when the
   session cap is smaller than the daily budget (e.g. session 30 / cooldown 60).
+
+## Probe results (Step 5, 2026-12-20)
+| Probe | Result |
+|---|---|
+| Does DNR `requestDomains` match subdomains? | **Yes.** `requestDomains: ['youtube.com', 'youtu.be', 'youtube-nocookie.com']` redirects `youtube.com`, `www.`, `m.` and `music.youtube.com` and blocks `www.youtube-nocookie.com` / `www.youtube.com` embeds (`tests/e2e/blocking.spec.ts`). |
+| Does the DNR redirect apply to navigations started from another site? | **Only if `blocked.html` is web-accessible to that site.** A link click or `window.open` on example.com while blocked is matched by rule 1, but Chrome refuses a redirect to an extension resource whose `web_accessible_resources.matches` do not cover the initiator: the tab shows Chrome's "blocked by an extension" error page (`chrome-error://chromewebdata/`). YouTube still never loads (no request reaches the network), but our blocked page is not shown, and `tabs.onUpdated` sees no URL for that error page, so the guard cannot fix it. Verified on a scratch copy of the e2e build: with `matches: ['<all_urls>']` for `blocked.html` (with or without `use_dynamic_url`) the same clicks land on `blocked.html` and the whole blocking/warnings suite passes. **Recommended config change (not applied, it would restart the running dev server):** in `wxt.config.ts` set `web_accessible_resources: [{ resources: ['blocked.html'], matches: ['<all_urls>'] }]`. Cost: any site can detect that the extension is installed by probing `chrome-extension://<id>/blocked.html`. The e2e test reads the built manifest and asserts the blocked page automatically once the change is in. |
+| `tabs.update` without the `tabs` permission | **Works.** The e2e build has no `tabs` permission; `tabs.update(tabId, { url: blocked page })` moves tabs that cannot answer the block push (top-level youtube-nocookie page, DNR gaps via the `tabs.onUpdated` guard). `tabs.query({ url })` returns `tab.url` and `tabs.onUpdated` gives `changeInfo.url` for host-permission URLs only. |
+| `chrome.notifications` in headless Chromium | `notifications.create` works and `notifications.getAll()` lists `abr-warning`. |
+| Closed shadow root in e2e | Playwright locators cannot see into it; `DOM.getDocument({ pierce: true })` over CDP can (`readToast` in `tests/e2e/helpers/youtube.ts`). |
+
+Step 5 behaviour notes:
+- Block push only on the transition to blocked (also once when a worker starts while blocked). A content script answers `{ blocked }`, pauses/mutes every `<video>`/`<audio>` (and keeps pausing on `play`, capture listener on `window`) and `location.replace`s to `blocked.html?from=<url>`; tabs that do not answer get `tabs.update`; a sweep after 2 s moves any YouTube tab still open. Tabs that left (and any tab whose heartbeat is answered "blocked") are forgotten for accounting at once.
+- Content-script check at start and on `pageshow` (bfcache) through the heartbeat reply; `tabs.onUpdated` guard for page loads DNR misses.
+- Blocked page: reason(s) with their end times, "Available again at HH:MM" (`00:00 tomorrow` for the daily reset), live countdown, today's usage; no buttons, no inputs, no settings link. At 0 it asks `getStatus` (lazy re-evaluation) and polls every 5 s; when unblocked it shows "YouTube is available again" with a link to `?from=` (only http(s) YouTube URLs, else youtube.com). Non-production builds only: `blocked.html#abr-reset` runs `dev:reset` (for manual tests in the real browser while blocked; compiled out of production).
+- Fixed: `dev:reset` built the fresh state from a later `wall()` than the evaluation time, so the clock-back rebase put `dayResetsAt` a few ms before midnight (showed "23:59").
 
 ## Probe results (Step 1, 2026-12-20)
 Toolchain installed: wxt 0.21.5, vite 8.4.4, typescript 6.0.3, web-ext 10.10.0, vitest 5.1.2,

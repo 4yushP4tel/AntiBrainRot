@@ -1,0 +1,117 @@
+// Getting every tab off YouTube when a limit is hit, and keeping it off while blocked.
+//
+// - `blockOpenTabs`: on the transition to blocked, every tab on a blocked domain gets the stamped `block`
+//   push. A live content script answers with a `BlockAck`, pauses and mutes its videos and replaces the
+//   page with the blocked page itself (keeping `?from=`). Any tab that does not answer (no content script:
+//   orphaned, discarded, still loading, youtu.be / youtube-nocookie top level) is navigated there with
+//   `tabs.update`.
+// - `redirectRemainingTabs`: a sweep shortly after, for a page that acknowledged but did not leave.
+// - `guardNavigation`: the `tabs.onUpdated` fallback for navigations DNR did not catch (bfcache, YouTube's
+//   own service worker, SPA navigations in a tab whose content script is gone).
+//
+// No `tabs` permission is needed: `tabs.query({ url })` and `tab.url` / `changeInfo.url` are available
+// for URLs covered by the host permissions, and `tabs.update` to the extension's own page needs no
+// permission at all (verified in tests/e2e/blocking.spec.ts).
+import { browser } from 'wxt/browser';
+import type { BackgroundPush, BlockAck } from '@/types/messages';
+import { BLOCKABLE_TAB_PATTERNS, blockedPageUrl, isBlockableUrl } from '@/lib/shared/urls';
+import { chromeNotifyApi, type NotifyApi, type TabInfo } from './notify';
+
+export type BlockPush = Extract<BackgroundPush, { type: 'block' }>;
+
+/** Delay of the sweep after a block (enough for an acknowledging page to have left). */
+export const SWEEP_DELAY_MS = 2_000;
+
+export interface EnforceApi extends Pick<NotifyApi, 'sendToTab'> {
+  queryTabs(urlPatterns: string[]): Promise<TabInfo[]>;
+  updateTab(tabId: number, url: string): Promise<unknown>;
+}
+
+export const chromeEnforceApi: EnforceApi = {
+  queryTabs: chromeNotifyApi.queryTabs,
+  sendToTab: chromeNotifyApi.sendToTab,
+  updateTab: (tabId, url) => browser.tabs.update(tabId, { url }),
+};
+
+export const isBlockAck = (reply: unknown): reply is BlockAck =>
+  typeof reply === 'object' && reply !== null && typeof (reply as BlockAck).blocked === 'boolean';
+
+export interface BlockOutcome {
+  /** Tabs whose live content script answered (it leaves by itself, or knows a newer unblocked status). */
+  acked: number[];
+  /** Tabs sent to the blocked page with `tabs.update`. */
+  redirected: number[];
+}
+
+async function blockableTabs(api: Pick<EnforceApi, 'queryTabs'>): Promise<(TabInfo & { id: number })[]> {
+  let tabs: TabInfo[];
+  try {
+    tabs = await api.queryTabs([...BLOCKABLE_TAB_PATTERNS]);
+  } catch (error) {
+    console.warn('[abr] tabs.query failed', error);
+    return [];
+  }
+  return tabs.filter((t): t is TabInfo & { id: number } => typeof t.id === 'number');
+}
+
+async function redirect(api: Pick<EnforceApi, 'updateTab'>, tabId: number, blockedUrl: string, from?: string) {
+  try {
+    await api.updateTab(tabId, blockedPageUrl(blockedUrl, from));
+    return true;
+  } catch {
+    return false; // closed meanwhile
+  }
+}
+
+/** Sends `push` to every tab on a blocked domain; the ones that do not acknowledge are navigated away. */
+export async function blockOpenTabs(
+  push: BlockPush,
+  blockedUrl: string,
+  api: EnforceApi = chromeEnforceApi,
+): Promise<BlockOutcome> {
+  const outcome: BlockOutcome = { acked: [], redirected: [] };
+  await Promise.all(
+    (await blockableTabs(api)).map(async (tab) => {
+      let reply: unknown;
+      try {
+        reply = await api.sendToTab(tab.id, push);
+      } catch {
+        reply = undefined; // no (live) content script
+      }
+      if (isBlockAck(reply)) outcome.acked.push(tab.id);
+      else if (await redirect(api, tab.id, blockedUrl, tab.url)) outcome.redirected.push(tab.id);
+    }),
+  );
+  outcome.acked.sort((a, b) => a - b);
+  outcome.redirected.sort((a, b) => a - b);
+  return outcome;
+}
+
+/** Navigates every tab still on a blocked domain to the blocked page. Resolves with their ids. */
+export async function redirectRemainingTabs(blockedUrl: string, api: EnforceApi = chromeEnforceApi): Promise<number[]> {
+  const ids: number[] = [];
+  for (const tab of await blockableTabs(api)) {
+    // Only tabs we can see are on a blocked domain (a tab whose url is hidden from us is left alone).
+    if (isBlockableUrl(tab.url) && (await redirect(api, tab.id, blockedUrl, tab.url))) ids.push(tab.id);
+  }
+  return ids;
+}
+
+export interface GuardDeps {
+  isBlocked(): Promise<boolean>;
+  blockedUrl: string;
+  updateTab(tabId: number, url: string): Promise<unknown>;
+  /** Forget the tab for accounting (it no longer shows YouTube). */
+  tabGone(tabId: number): Promise<unknown>;
+}
+
+/**
+ * `tabs.onUpdated` fallback: a tab that navigated to a blocked domain while blocked is sent to the blocked
+ * page. Resolves with whether it was redirected.
+ */
+export async function guardNavigation(tabId: number, url: string | undefined, deps: GuardDeps): Promise<boolean> {
+  if (!isBlockableUrl(url) || !(await deps.isBlocked())) return false;
+  const done = await redirect(deps, tabId, deps.blockedUrl, url);
+  await deps.tabGone(tabId);
+  return done;
+}

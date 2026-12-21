@@ -25,4 +25,26 @@
     </div>
   </ytd-watch-flexy>
 </ytd-app>
+<script>
+// Test-only: with `?play` in the URL a (muted, generated) video plays, and its pause events are logged.
+if (new URLSearchParams(location.search).has('play')) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 36;
+  const ctx = canvas.getContext('2d');
+  let hue = 0;
+  setInterval(() => {
+    ctx.fillStyle = `hsl(${(hue += 15) % 360} 80% 50%)`;
+    ctx.fillRect(0, 0, 64, 36);
+  }, 50);
+  const video = document.createElement('video');
+  video.id = 'test-video';
+  video.muted = true;
+  video.srcObject = canvas.captureStream(20);
+  video.addEventListener('pause', () => console.log('abr-test: video paused'));
+  video.addEventListener('playing', () => console.log('abr-test: video playing'));
+  document.getElementById('movie_player').append(video);
+  video.play();
+}
+</script>
 </body></html>

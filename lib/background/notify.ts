@@ -7,11 +7,14 @@
 // `tabs.query({ url })` works without the `tabs` permission for URLs the extension has host
 // permissions for (verified in tests/e2e/accounting.spec.ts), so no extra permission is needed.
 import { browser } from 'wxt/browser';
+import type { ToastPayload } from '@/types/content';
 import type { BackgroundPush, TabPing } from '@/types/messages';
 import { YOUTUBE_TAB_PATTERNS } from '@/lib/shared/urls';
 
 export interface TabInfo {
   id?: number;
+  /** Present for tabs on a URL covered by the host permissions. */
+  url?: string;
   status?: string;
   discarded?: boolean;
 }
@@ -61,6 +64,8 @@ export async function pushToPages(push: BackgroundPush, api: NotifyApi = chromeN
 export interface PushQueue {
   toTabs(push: BackgroundPush): Promise<number>;
   toPages(push: BackgroundPush): Promise<boolean>;
+  /** Runs any other tab work (e.g. the block push) in the same order (`fallback` if it fails). */
+  run<T>(task: () => Promise<T>, fallback: T): Promise<T>;
 }
 
 /** Sends pushes strictly in the order they were queued (tabs and pages share one queue). */
@@ -74,5 +79,22 @@ export function createPushQueue(api: NotifyApi = chromeNotifyApi): PushQueue {
   return {
     toTabs: (push) => enqueue(() => pushToYouTubeTabs(push, api), 0),
     toPages: (push) => enqueue(() => pushToPages(push, api), false),
+    run: enqueue,
   };
+}
+
+/** Id of the system notification (a new warning replaces the previous one). */
+export const WARNING_NOTIFICATION_ID = 'abr-warning';
+
+export interface NotificationsApi {
+  create(id: string, options: { type: 'basic'; iconUrl: string; title: string; message: string; priority?: number }): Promise<unknown>;
+}
+
+/** Shows a warning as a system notification: text only, no buttons (there is never "more time"). */
+export function showWarningNotification(
+  toast: ToastPayload,
+  api: NotificationsApi = browser.notifications as unknown as NotificationsApi,
+  iconUrl: string = browser.runtime.getURL('/icon/128.png'),
+): Promise<unknown> {
+  return api.create(WARNING_NOTIFICATION_ID, { type: 'basic', iconUrl, title: toast.title, message: toast.body, priority: 1 });
 }

@@ -2,14 +2,17 @@ import './hide.css';
 import { defineContentScript } from '#imports';
 import { browser } from 'wxt/browser';
 import type { HideSettings } from '@/types/settings';
-import type { PushStamp, TabPong } from '@/types/messages';
+import type { BlockAck, PushStamp, TabPong } from '@/types/messages';
+import type { StatusSnapshot } from '@/types/state';
 import { parseFlavor, timingFor } from '@/lib/core/constants';
 import { DEFAULT_SETTINGS, readHideSettings } from '@/lib/core/settings';
+import { startBlocker } from '@/lib/content/block';
 import { startDevBridge } from '@/lib/content/dev-bridge';
 import { applyHideFlags, getHideSettings, OFF_ATTR, onHideSettingsChanged } from '@/lib/content/flags';
 import { startHeartbeat } from '@/lib/content/heartbeat';
 import { startShortsRedirect } from '@/lib/content/shorts';
-import { createStampGate, sendRequest } from '@/lib/shared/messaging';
+import { createToaster, isToastPayload } from '@/lib/content/toast';
+import { createStampGate, isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
 
 export default defineContentScript({
   matches: ['*://*.youtube.com/*'],
@@ -48,18 +51,49 @@ export default defineContentScript({
       if (!configGate.seen) apply(initial);
     });
 
-    // Liveness ping from the background (lib/background/tabs.ts): an orphaned script cannot answer.
-    const onPing = (message: unknown, sender: { id?: string }, sendResponse: (r: TabPong) => void) => {
-      if (sender.id === browser.runtime.id && (message as { type?: unknown } | null)?.type === 'abr-ping') {
+    // Blocking: a `block` push, or any status (push or heartbeat reply, including the first beat at start
+    // and the one on `pageshow`) that says blocked, pauses every video and leaves for the blocked page.
+    // Status data is stamped like the config, so a late "blocked" never wins over a newer "ok".
+    const blocker = startBlocker({ blockedUrl: browser.runtime.getURL('/blocked.html') });
+    const statusGate = createStampGate();
+    const applyStatus = (status: StatusSnapshot | undefined, stamp: PushStamp) => {
+      if (statusGate.accept(stamp) && status?.phase === 'blocked') blocker.block();
+    };
+    const toaster = createToaster();
+
+    // Messages from the background: liveness ping (lib/background/tabs.ts; an orphaned script cannot
+    // answer), block (answered, so the background knows this tab leaves by itself), status, warning.
+    type Reply = TabPong | BlockAck;
+    const onMessage = (message: unknown, sender: { id?: string }, sendResponse: (r: Reply) => void) => {
+      if (sender.id !== browser.runtime.id) return;
+      if ((message as { type?: unknown } | null)?.type === 'abr-ping') {
         sendResponse({ ok: true });
+        return;
+      }
+      if (!isBackgroundPush(message)) return;
+      switch (message.type) {
+        case 'block':
+          // A block push older than a status already applied is stale (e.g. limits were raised meanwhile).
+          if (statusGate.accept(message.stamp) || blocker.blocked) blocker.block();
+          sendResponse({ blocked: blocker.blocked });
+          return;
+        case 'status':
+          applyStatus(message.status, message.stamp);
+          return;
+        case 'warning':
+          if (isToastPayload(message.toast)) toaster.show(message.toast);
+          return;
       }
     };
-    browser.runtime.onMessage.addListener(onPing);
+    browser.runtime.onMessage.addListener(onMessage);
 
     const heartbeat = startHeartbeat({
       send: (request) => sendRequest(request),
       heartbeatMs: timingFor(parseFlavor(import.meta.env.MODE)).heartbeatMs,
-      onResponse: (response) => applyStamped(readHideSettings(response.config), response.stamp),
+      onResponse: (response) => {
+        applyStamped(readHideSettings(response.config), response.stamp);
+        applyStatus(response.status, response.stamp);
+      },
       onInvalidated: () => shutdown(),
     });
 
@@ -78,8 +112,10 @@ export default defineContentScript({
       observer.disconnect();
       unsubscribe();
       stopBridge();
+      blocker.stop();
+      toaster.dismiss();
       try {
-        browser.runtime.onMessage.removeListener(onPing);
+        browser.runtime.onMessage.removeListener(onMessage);
       } catch {
         // The runtime is already gone.
       }

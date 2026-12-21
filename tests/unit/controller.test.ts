@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
+import type { ToastPayload } from '@/types/content';
 import type { BackgroundPush } from '@/types/messages';
 import { createController } from '@/lib/background/controller';
 import { createStore, DEV_CLOCK_OFFSET_KEY, USAGE_STORAGE_KEY } from '@/lib/background/store';
@@ -13,6 +14,8 @@ function setup(flavor: 'production' | 'e2e' = 'production') {
   const store = createStore({ flavor, wall });
   const tabs: BackgroundPush[] = [];
   const pages: BackgroundPush[] = [];
+  const blocks: BackgroundPush[] = [];
+  const notifications: ToastPayload[] = [];
   const deps = {
     store,
     flavor,
@@ -23,8 +26,10 @@ function setup(flavor: 'production' | 'e2e' = 'production') {
     scheduleWake: vi.fn(async () => true),
     pushToTabs: vi.fn(async (p: BackgroundPush) => void tabs.push(p)),
     pushToPages: vi.fn(async (p: BackgroundPush) => void pages.push(p)),
+    enforceBlock: vi.fn(async (p: BackgroundPush) => void blocks.push(p)),
+    showNotification: vi.fn(async (t: ToastPayload) => void notifications.push(t)),
   };
-  return { controller: createController(deps), deps, tabs, pages, store };
+  return { controller: createController(deps), deps, tabs, pages, blocks, notifications, store };
 }
 
 const stored = async (key: string) => (await fakeBrowser.storage.local.get(key))[key];
@@ -128,22 +133,107 @@ describe('controller: effects', () => {
     expect(pushed.config.hide.homeFeed).toBe(false);
   });
 
-  it('pushes due warnings to the tabs', async () => {
-    const { controller, tabs } = setup();
-    await controller.saveSettings({ limits: { dailyLimitMs: 6 * M } });
+  /** Watches one tab for `beats` × 15 s. */
+  async function watchFor(controller: ReturnType<typeof setup>['controller'], beats: number) {
     await controller.heartbeat(1, true, 'start');
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < beats; i++) {
       clock += 15 * S;
       await controller.heartbeat(1, true, 'interval');
     }
     await new Promise((r) => setTimeout(r, 0));
+  }
+
+  it('pushes due warnings to the tabs (with the toast text) and shows a system notification', async () => {
+    const { controller, tabs, notifications } = setup();
+    await controller.saveSettings({ limits: { dailyLimitMs: 6 * M } });
+    await watchFor(controller, 4);
+    const toast = { title: '5 minutes of YouTube left today', body: 'Then YouTube is blocked until midnight.', level: 'warn' };
     expect(tabs.filter((p) => p.type === 'warning')).toEqual([
       {
         type: 'warning',
         event: { thresholdMs: 5 * M, limitingKind: 'daily', remainingMs: 5 * M },
+        toast,
         stamp: { epoch: 'test', seq: expect.any(Number) },
       },
     ]);
+    expect(notifications).toEqual([toast]);
+  });
+
+  it('respects the warning settings (toast and notification each switchable)', async () => {
+    const { controller, tabs, notifications } = setup();
+    await controller.saveSettings({
+      limits: { dailyLimitMs: 6 * M },
+      warnings: { thresholdsMs: [5 * M], inPageToast: false, systemNotification: true },
+    });
+    await watchFor(controller, 4);
+    expect(tabs.filter((p) => p.type === 'warning')).toEqual([]);
+    expect(notifications).toHaveLength(1);
+
+    const second = setup();
+    fakeBrowser.reset();
+    await second.controller.saveSettings({
+      limits: { dailyLimitMs: 6 * M },
+      warnings: { thresholdsMs: [5 * M], inPageToast: true, systemNotification: false },
+    });
+    await watchFor(second.controller, 4);
+    expect(second.tabs.filter((p) => p.type === 'warning')).toHaveLength(1);
+    expect(second.notifications).toEqual([]);
+  });
+
+  it('a session-limited warning names the session and the cooldown', async () => {
+    const { controller, tabs } = setup();
+    await controller.saveSettings({ limits: { sessionLimitMs: 2 * M, cooldownMs: 10 * M } });
+    await watchFor(controller, 4);
+    const warnings = tabs.filter((p) => p.type === 'warning') as Extract<BackgroundPush, { type: 'warning' }>[];
+    // 5 min threshold already crossed at the first beat (2 min left), then the 1 min threshold.
+    expect(warnings.map((w) => w.toast.title)).toEqual(['2 minutes left in this session', '1 minute left in this session']);
+    expect(warnings[1]?.toast).toEqual({ title: '1 minute left in this session', body: 'Then YouTube takes a 10m 00s break.', level: 'warn' });
+  });
+
+  it('enforces the block once per transition to blocked (not on every evaluation while blocked)', async () => {
+    const { controller, blocks, deps } = setup();
+    await controller.saveSettings({ limits: { dailyLimitMs: M } });
+    await watchFor(controller, 4);
+    expect(blocks).toEqual([
+      {
+        type: 'block',
+        block: { reasons: ['daily'], until: new Date(2027, 0, 11).getTime(), dailyResetsAt: new Date(2027, 0, 11).getTime(), cooldownEndsAt: null },
+        stamp: { epoch: 'test', seq: expect.any(Number) },
+      },
+    ]);
+    // Still blocked: more evaluations do not push again.
+    clock += 15 * S;
+    await controller.heartbeat(1, true, 'interval');
+    await controller.evaluateAndApply('alarm');
+    expect(deps.enforceBlock).toHaveBeenCalledTimes(1);
+
+    // Unblocked by a raised limit, then blocked again: a second transition.
+    await controller.saveSettings({ limits: { dailyLimitMs: 2 * M } });
+    expect(deps.enforceBlock).toHaveBeenCalledTimes(1);
+    await watchFor(controller, 4);
+    expect(deps.enforceBlock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a tab whose heartbeat is answered "blocked" is forgotten at once (it leaves for the blocked page)', async () => {
+    const { controller, store } = setup();
+    await controller.saveSettings({ limits: { dailyLimitMs: M } });
+    await watchFor(controller, 4);
+    const reply = await controller.heartbeat(2, true, 'start');
+    expect(reply.status.phase).toBe('blocked');
+    await new Promise((r) => setTimeout(r, 0));
+    expect((await store.read()).usage.visibleTabs).toEqual({});
+  });
+
+  it('a fresh worker that starts while blocked enforces the block once', async () => {
+    const { controller, deps } = setup();
+    await controller.saveSettings({ limits: { dailyLimitMs: M } });
+    await watchFor(controller, 4);
+    expect(deps.enforceBlock).toHaveBeenCalledTimes(1);
+
+    const fresh = setup(); // same storage, new worker
+    await fresh.controller.evaluateAndApply('worker-start');
+    await fresh.controller.evaluateAndApply('alarm');
+    expect(fresh.deps.enforceBlock).toHaveBeenCalledTimes(1);
   });
 
   it('keeps going (and logs) when DNR, alarms or pushes fail', async () => {
@@ -192,6 +282,8 @@ describe('controller: stamps and the read-only status', () => {
         scheduleWake: async () => true,
         pushToTabs: async () => 0,
         pushToPages: async () => true,
+        enforceBlock: async () => 0,
+        showNotification: async () => undefined,
       });
     const a = (await mk().evaluateAndApply('x')).stamp.epoch;
     const b = (await mk().evaluateAndApply('x')).stamp.epoch;

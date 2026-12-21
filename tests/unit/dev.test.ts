@@ -22,8 +22,10 @@ function setup() {
     scheduleWake: async () => true,
     pushToTabs: async () => 0,
     pushToPages: async () => true,
+    enforceBlock: async () => 0,
+    showNotification: async () => undefined,
   });
-  const deps: DevDeps = { controller, store, flavor: 'e2e', wakeAlarmAt: async () => 123, reload: vi.fn(), reviveTabs: vi.fn(async () => [7]), wall };
+  const deps: DevDeps = { controller, store, flavor: 'e2e', wakeAlarmAt: async () => 123, reload: vi.fn(), reviveTabs: vi.fn(async () => [7]) };
   return { deps, handle: createDevHandler(deps), hook: createTestHook(deps), store };
 }
 
@@ -78,6 +80,27 @@ describe('dev commands', () => {
     const state = await hook.getState();
     expect(state.settings).toEqual(defaultSettings());
     expect(state.devClockOffsetMs).toBe(0);
+  });
+
+  it('reset keeps the daily reset exactly at the next local midnight, even when the clock ticks meanwhile', async () => {
+    const store = createStore({ flavor: 'e2e', wall: () => (clock += 3) }); // every read is 3 ms later
+    const controller = createController({
+      store,
+      flavor: 'e2e',
+      blockedUrl: 'b',
+      wall: () => (clock += 3),
+      syncRules: async () => null,
+      scheduleWake: async () => true,
+      pushToTabs: async () => 0,
+      pushToPages: async () => true,
+      enforceBlock: async () => 0,
+      showNotification: async () => undefined,
+    });
+    const hook = createTestHook({ controller, store, flavor: 'e2e', wakeAlarmAt: async () => null, reload: vi.fn(), reviveTabs: vi.fn(async () => []) });
+    await hook.reset();
+    await hook.advanceClock(M);
+    await hook.reset();
+    expect((await hook.getState()).usage.dayResetsAt).toBe(new Date(2027, 0, 11).getTime());
   });
 
   it('fireAlarms re-evaluates (e.g. a cooldown that ended)', async () => {

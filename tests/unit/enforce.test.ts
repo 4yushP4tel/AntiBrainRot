@@ -1,0 +1,155 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  blockOpenTabs,
+  guardNavigation,
+  isBlockAck,
+  redirectRemainingTabs,
+  type BlockPush,
+  type EnforceApi,
+} from '@/lib/background/enforce';
+import type { TabInfo } from '@/lib/background/notify';
+
+const BLOCKED = 'chrome-extension://abc/blocked.html';
+const PUSH: BlockPush = {
+  type: 'block',
+  block: { reasons: ['daily'], until: 1, dailyResetsAt: 1, cooldownEndsAt: null },
+  stamp: { epoch: 'e', seq: 1 },
+};
+
+function fakeApi(tabs: TabInfo[], replies: Record<number, unknown | Error>) {
+  const updated: [number, string][] = [];
+  const api: EnforceApi = {
+    queryTabs: vi.fn(async () => tabs),
+    sendToTab: vi.fn(async (id: number) => {
+      const reply = replies[id];
+      if (reply instanceof Error) throw reply;
+      return reply;
+    }),
+    updateTab: vi.fn(async (id: number, url: string) => {
+      if (id === 666) throw new Error('No tab with id');
+      updated.push([id, url]);
+    }),
+  };
+  return { api, updated };
+}
+
+describe('isBlockAck', () => {
+  it.each([
+    [{ blocked: true }, true],
+    [{ blocked: false }, true],
+    [{ ok: true }, false],
+    [undefined, false],
+    [null, false],
+    ['blocked', false],
+  ])('%j → %s', (reply, expected) => {
+    expect(isBlockAck(reply)).toBe(expected);
+  });
+});
+
+describe('blockOpenTabs', () => {
+  it('queries all three blocked domains and sends the block push to each tab', async () => {
+    const { api } = fakeApi([{ id: 1, url: 'https://www.youtube.com/' }], { 1: { blocked: true } });
+    await blockOpenTabs(PUSH, BLOCKED, api);
+    expect(api.queryTabs).toHaveBeenCalledWith(['*://*.youtube.com/*', '*://youtu.be/*', '*://*.youtube-nocookie.com/*']);
+    expect(api.sendToTab).toHaveBeenCalledWith(1, PUSH);
+  });
+
+  it('acknowledging tabs leave by themselves; the rest are navigated with tabs.update (keeping ?from=)', async () => {
+    const tabs: TabInfo[] = [
+      { id: 1, url: 'https://www.youtube.com/watch?v=a&t=5' }, // live content script
+      { id: 2, url: 'https://www.youtube.com/watch?v=b' }, // orphaned: no receiver
+      { id: 3, url: 'https://www.youtube-nocookie.com/embed/x' }, // no content script there
+      { id: 4, url: 'https://music.youtube.com/' }, // answers something unexpected
+      { id: 5, url: 'https://m.youtube.com/' }, // stale push: knows a newer, unblocked status
+      { url: 'https://www.youtube.com/' }, // no id: ignored
+    ];
+    const { api, updated } = fakeApi(tabs, {
+      1: { blocked: true },
+      2: new Error('Could not establish connection. Receiving end does not exist.'),
+      3: new Error('Could not establish connection. Receiving end does not exist.'),
+      4: { ok: true },
+      5: { blocked: false },
+    });
+    const outcome = await blockOpenTabs(PUSH, BLOCKED, api);
+    expect(outcome).toEqual({ acked: [1, 5], redirected: [2, 3, 4] });
+    expect(updated.sort((a, b) => a[0] - b[0])).toEqual([
+      [2, `${BLOCKED}?from=${encodeURIComponent('https://www.youtube.com/watch?v=b')}`],
+      [3, `${BLOCKED}?from=${encodeURIComponent('https://www.youtube-nocookie.com/embed/x')}`],
+      [4, `${BLOCKED}?from=${encodeURIComponent('https://music.youtube.com/')}`],
+    ]);
+  });
+
+  it('a tab without a visible url still goes to the blocked page (no ?from=); a closed tab is skipped', async () => {
+    const { api, updated } = fakeApi([{ id: 7 }, { id: 666, url: 'https://www.youtube.com/' }], {
+      7: new Error('x'),
+      666: new Error('x'),
+    });
+    expect(await blockOpenTabs(PUSH, BLOCKED, api)).toEqual({ acked: [], redirected: [7] });
+    expect(updated).toEqual([[7, BLOCKED]]);
+  });
+
+  it('resolves with nothing when tabs.query fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { api } = fakeApi([], {});
+    vi.mocked(api.queryTabs).mockRejectedValueOnce(new Error('nope'));
+    expect(await blockOpenTabs(PUSH, BLOCKED, api)).toEqual({ acked: [], redirected: [] });
+    expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe('redirectRemainingTabs', () => {
+  it('navigates only tabs still on a blocked domain', async () => {
+    const { api, updated } = fakeApi(
+      [
+        { id: 1, url: 'https://www.youtube.com/watch?v=a' },
+        { id: 2, url: BLOCKED },
+        { id: 3 },
+        { id: 4, url: 'https://youtu.be/xyz' },
+        { id: 666, url: 'https://www.youtube.com/' },
+      ],
+      {},
+    );
+    expect(await redirectRemainingTabs(BLOCKED, api)).toEqual([1, 4]);
+    expect(updated.map(([id]) => id)).toEqual([1, 4]);
+    expect(api.sendToTab).not.toHaveBeenCalled();
+  });
+});
+
+describe('guardNavigation', () => {
+  const deps = (blocked: boolean) => ({
+    isBlocked: vi.fn(async () => blocked),
+    blockedUrl: BLOCKED,
+    updateTab: vi.fn(async () => undefined),
+    tabGone: vi.fn(async () => undefined),
+  });
+
+  it('while blocked, a navigation to YouTube is sent to the blocked page and the tab stops counting', async () => {
+    const d = deps(true);
+    expect(await guardNavigation(9, 'https://www.youtube.com/watch?v=z', d)).toBe(true);
+    expect(d.updateTab).toHaveBeenCalledWith(9, `${BLOCKED}?from=${encodeURIComponent('https://www.youtube.com/watch?v=z')}`);
+    expect(d.tabGone).toHaveBeenCalledWith(9);
+  });
+
+  it('does nothing when not blocked', async () => {
+    const d = deps(false);
+    expect(await guardNavigation(9, 'https://www.youtube.com/', d)).toBe(false);
+    expect(d.updateTab).not.toHaveBeenCalled();
+    expect(d.tabGone).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, BLOCKED, 'https://example.com/?u=youtube.com', 'chrome://newtab/'])(
+    'ignores non-YouTube urls without asking for the status (%s)',
+    async (url) => {
+      const d = deps(true);
+      expect(await guardNavigation(9, url, d)).toBe(false);
+      expect(d.isBlocked).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a tab closed meanwhile is still forgotten', async () => {
+    const d = deps(true);
+    d.updateTab.mockRejectedValueOnce(new Error('No tab'));
+    expect(await guardNavigation(9, 'https://youtu.be/a', d)).toBe(false);
+    expect(d.tabGone).toHaveBeenCalledWith(9);
+  });
+});
