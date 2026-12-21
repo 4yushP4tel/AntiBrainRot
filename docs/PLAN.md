@@ -38,19 +38,19 @@ counted and blocked; embeds on other sites are never blocked or counted (user de
 Defaults stay as chosen; the settings page makes it easy to set e.g. session 30 / cooldown 60.
 
 ## Architecture (summary; full detail goes in `docs/main.md` and `docs/PLAN.md`)
-- **Content script** `entrypoints/youtube.content/` (`*://*.youtube.com/*`, `document_start`): `hide.css` injected via
-  manifest (fails closed: hidden by default, opt-out tokens on `html[data-abr-off]`); heartbeat every 15 s while visible +
-  on `visibilitychange/pageshow/pagehide`; one-off timer for exact limit time; in-page toast (closed shadow root); on
-  `block` push → pause videos + `location.replace(blocked.html)`; SPA `/shorts/` interception.
+- **Content script** `entrypoints/youtube.content/` (`*://*.youtube.com/*` and `*://*.youtube-nocookie.com/*`, top frame only, excluding `*://accounts.youtube.com/*`, `document_start`): `hide.css` injected via
+  manifest (fails closed: hidden by default, opt-out tokens on `html[data-abr-off]`); heartbeat tick every 15 s that beats while the tab is watched (visible or in Picture-in-Picture), plus
+  `visibilitychange/pageshow/pagehide` and PiP enter/leave; one extra `timer` beat at `msUntilLimit + 250 ms`; in-page toast (closed shadow root); on
+  `block` push → pause videos + `location.replace(blocked.html?from=<URL>)`; SPA `/shorts/` interception.
 - **Background service worker** `entrypoints/background.ts`: all state in `chrome.storage.local` behind a promise-queue
   `mutate()`; no `setInterval`; listeners at top level; `evaluateAndApply(now)` on every message/alarm/startup →
   status, DNR rules, alarms, pushes. Router validates sender (`saveSettings` only from the options page; `dev:*` compiled out of prod).
 - **Pure core** `lib/core/` (accounting, evaluate, warnings, time, settings, constants), no browser APIs, `now` passed in, ~100% unit-tested.
-- **Blocking**: DNR dynamic rules, (1) redirect `main_frame` youtube.com/youtu.be/youtube-nocookie → `/blocked.html`
+- **Blocking**: DNR dynamic rules, (1) redirect `main_frame` youtube.com/youtu.be/youtube-nocookie → `/blocked.html?from=<URL>`, excluding accounts.youtube.com
   (embeds on other sites are never blocked or counted; id 2, an earlier embed-blocking rule, is retired and removed from
   existing profiles), (3) Shorts → watch redirect when not blocked; plus `tabs.onUpdated` fallback and
-  content-script check on start/`pageshow` (bfcache, YouTube SW). One `abr-wake` alarm at the earliest of cooldown end /
-  midnight / next warning; status is also re-evaluated lazily so late alarms never keep you blocked.
+  content-script check on start/`pageshow` (bfcache, YouTube SW). One `abr-wake` alarm at the earlier of cooldown end and
+  local midnight (`dayResetsAt`); status is also re-evaluated lazily so late alarms never keep you blocked.
 - **Accounting**: add `min(t - lastAccrualAt, MAX_GAP)` only if some tab beat visibly within MAX_GAP (20 s prod, 5 s dev);
   clock-backwards clamp. Session: IDLE → ACTIVE → COOLDOWN (when session cap hit; ends after cooldown, or a break ≥ cooldown resets the session);
   DAILY_EXHAUSTED until local midnight; both reasons can apply. Settings changes re-evaluated immediately.
@@ -70,13 +70,15 @@ README.md  package.json  tsconfig.json  wxt.config.ts  vitest.config.ts  playwri
 docs/ main.md  architecture.html  PLAN.md  HOW_TO.md  TESTING.md  SELECTORS.md  PRIVACY.md
 types/ settings.ts  state.ts  messages.ts  content.ts  global.d.ts
 lib/core/ accounting.ts evaluate.ts warnings.ts time.ts settings.ts constants.ts
-lib/background/ store.ts clock.ts blocking.ts alarms.ts notify.ts router.ts dev.ts
-lib/content/ heartbeat.ts flags.ts toast.ts shorts.ts dev-bridge.ts
-lib/shared/ messaging.ts urls.ts
-entrypoints/ background.ts  youtube.content/{index.ts,hide.css}  popup/  options/  blocked/
+lib/core/ usage.ts (also)
+lib/background/ store.ts clock.ts router.ts controller.ts blocking.ts enforce.ts alarms.ts notify.ts tabs.ts dev.ts
+lib/content/ heartbeat.ts flags.ts toast.ts shorts.ts block.ts dev-bridge.ts
+lib/shared/ messaging.ts urls.ts status-text.ts blocked-view.ts settings-form.ts revision.ts
+entrypoints/ background.ts  youtube.content/{index.ts,hide.css}  popup/  options/ (incl. dev-panel.ts, dev-panel.css)  blocked/
+assets/icon.svg
 public/icon/ 16 32 48 128 .png
-scripts/ run-local.sh  dev-real-chrome.sh  launch-chromium.mjs  check-prod-bundle.mjs  paths.mjs
-tests/unit/*.test.ts   tests/e2e/{fixtures.ts, helpers/sw.ts, pages/*.html, *.spec.ts, live.spec.ts}
+scripts/ run-local.sh  dev-real-chrome.sh  launch-chromium.mjs  check-prod-bundle.mjs  paths.mjs  install-local.mjs  deps-check.mjs  render-icons.mjs
+tests/unit/*.test.ts   tests/e2e/{fixtures.ts, helpers/{sw,youtube}.ts, pages/*.html, *.spec.ts, live.spec.ts}
 .github/workflows/ci.yml   (npm run verify on push/PR to main)
 ```
 
