@@ -1,5 +1,5 @@
-// Popup: read-only status (no inputs; limits are changed on the options page only) and a button that
-// opens the options page.
+// Popup: read-only status. No inputs and no buttons: limits are changed only on the options page, which
+// is reachable only from the extension options (right-click the toolbar icon, or chrome://extensions).
 import { browser } from 'wxt/browser';
 import type { StatusSnapshot } from '@/types/state';
 import { formatDuration } from '@/lib/core/time';
@@ -56,12 +56,5 @@ browser.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== browser.runtime.id || !isBackgroundPush(message) || message.type !== 'status') return;
   if (statusGate.accept(message.stamp)) render(message.status);
 });
-field('open-settings')?.addEventListener('click', () => {
-  void browser.runtime.openOptionsPage().catch((error: unknown) => {
-    const phase = field('phase');
-    if (phase) phase.textContent = `Could not open the settings (${error instanceof Error ? error.message : String(error)})`;
-  });
-});
-
 void refresh();
 setInterval(() => void refresh(), REFRESH_MS);

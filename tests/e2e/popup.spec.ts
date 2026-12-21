@@ -1,4 +1,4 @@
-// Popup: read-only status with a daily progress bar and an "Open settings" button. No inputs at all.
+// Popup: read-only status with a daily progress bar. No inputs and no buttons at all.
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { resetState, setUsage } from './helpers/sw';
@@ -26,6 +26,8 @@ test('shows status and a progress bar, and has no inputs', async ({ context, ext
   await expect(page.getByTestId('daily-meter')).toHaveAttribute('aria-valuenow', '50');
   await expect(page.getByTestId('reason')).toBeHidden();
   expect(await page.locator('input, select, textarea, [contenteditable]').count()).toBe(0);
+  // Settings are reachable only from the extension options, never from the popup.
+  await expect(page.locator('button, a[href], [role="button"]')).toHaveCount(0);
 
   // Blocked: reason and end time.
   await setUsage(serviceWorker, { dailyUsedMs: 60 * M });
@@ -35,11 +37,8 @@ test('shows status and a progress bar, and has no inputs', async ({ context, ext
   expect(await page.locator('input, select, textarea, [contenteditable]').count()).toBe(0);
 });
 
-test('"Open settings" opens the options page', async ({ context, extensionId }) => {
-  const page = await openPopup(context, extensionId);
-  const opened = context.waitForEvent('page', (p) => p.url().includes('/options.html'));
-  await page.getByTestId('open-settings').click();
-  const options = await opened;
-  await expect(options).toHaveURL(`chrome-extension://${extensionId}/options.html`);
+test('the options page is still reachable at its extension URL', async ({ context, extensionId }) => {
+  const options = await context.newPage();
+  await options.goto(`chrome-extension://${extensionId}/options.html`);
   await expect(options.locator('h1')).toHaveText('AntiBrainRot settings');
 });

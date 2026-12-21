@@ -351,9 +351,8 @@ Open `chrome://extensions` and switch off the toggle on the AntiBrainRot card. S
 Removing the extension also deletes its stored data.
 
 **How do I change limits?**
-Limits can only be changed on the AntiBrainRot settings page. Open it in any of these ways:
+Limits can only be changed on the AntiBrainRot settings page. It is deliberately not linked from the popup or the block page; open it from the extension options in either of these ways:
 
-- Click the AntiBrainRot toolbar icon and then **Open settings** (pin the icon first via the puzzle-piece menu if you do not see it).
 - Right-click the toolbar icon and choose **Options**.
 - `chrome://extensions` > AntiBrainRot > **Details** > **Extension options**.
 

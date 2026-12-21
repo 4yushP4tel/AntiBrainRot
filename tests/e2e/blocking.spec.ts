@@ -393,7 +393,7 @@ test('the popup shows the block reason and end time', async ({ context, serviceW
   const popup = await open(context, `chrome-extension://${extensionId}/popup.html`);
   await expect(popup.getByTestId('phase')).toHaveText('Blocked until 00:00 tomorrow');
   await expect(popup.getByTestId('reason')).toHaveText('Daily YouTube budget used');
-  // Status only: no inputs, and the single button just opens the settings page (no "more time").
+  // Status only: no inputs and no buttons (no "more time", no way to the settings).
   await expect(popup.locator('input, select, textarea')).toHaveCount(0);
-  await expect(popup.locator('button')).toHaveText(['Open settings']);
+  await expect(popup.locator('button')).toHaveCount(0);
 });
