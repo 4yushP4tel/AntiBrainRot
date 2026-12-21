@@ -26,7 +26,8 @@ const MAIN_FRAME_RULE: DnrRule = {
   action: { type: 'redirect', redirect: { extensionPath: '/blocked.html' } },
   condition: { requestDomains: DOMAINS, resourceTypes: ['main_frame'] },
 };
-const SUB_FRAME_RULE: DnrRule = {
+/** The retired embed-blocking rule an older build may have left installed. */
+const OLD_SUB_FRAME_RULE: DnrRule = {
   id: 2,
   priority: 2,
   action: { type: 'block' },
@@ -44,19 +45,28 @@ function redirect(url: string): string | null {
 describe('buildRules', () => {
   it('installs only the Shorts redirect (id 3) when Shorts are hidden and nothing is blocked', () => {
     expect(buildRules({ blocked: false, hideShorts: true })).toEqual([SHORTS_RULE]);
-    expect(RULE_IDS).toEqual({ blockMainFrame: 1, blockSubFrame: 2, shortsRedirect: 3 });
+    expect(RULE_IDS).toEqual({ blockMainFrame: 1, shortsRedirect: 3 });
   });
 
   it('installs nothing when Shorts are allowed', () => {
     expect(buildRules({ blocked: false, hideShorts: false })).toEqual([]);
   });
 
-  it.each([true, false])('while blocked (hideShorts %s): page loads redirect, embeds blocked, no Shorts rule', (hideShorts) => {
-    expect(buildRules({ blocked: true, hideShorts })).toEqual([MAIN_FRAME_RULE, SUB_FRAME_RULE]);
+  it.each([true, false])('while blocked (hideShorts %s): only the page-load redirect, no Shorts rule', (hideShorts) => {
+    expect(buildRules({ blocked: true, hideShorts })).toEqual([MAIN_FRAME_RULE]);
     expect(BLOCKED_PAGE_PATH).toBe('/blocked.html');
   });
 
-  it('the block rules outrank the Shorts rule', () => {
+  it('never blocks embeds (no sub_frame rule in any state)', () => {
+    for (const blocked of [true, false]) {
+      for (const hideShorts of [true, false]) {
+        const types = buildRules({ blocked, hideShorts }).flatMap((r) => r.condition.resourceTypes ?? []);
+        expect(types).not.toContain('sub_frame');
+      }
+    }
+  });
+
+  it('the block rule outranks the Shorts rule', () => {
     const [main] = buildRules({ blocked: true, hideShorts: true });
     expect(main?.priority).toBeGreaterThan(SHORTS_RULE.priority ?? 1);
   });
@@ -106,22 +116,33 @@ describe('diffRules', () => {
     expect(diffRules([SHORTS_RULE, other], [])).toEqual({ addRules: [], removeRuleIds: [3, 7] });
   });
 
-  it('blocking: Shorts rule out, block rules in (one update)', () => {
+  it('blocking: Shorts rule out, block rule in (one update)', () => {
     expect(diffRules([SHORTS_RULE], buildRules({ blocked: true, hideShorts: true }))).toEqual({
-      addRules: [MAIN_FRAME_RULE, SUB_FRAME_RULE],
+      addRules: [MAIN_FRAME_RULE],
       removeRuleIds: [3],
     });
   });
 
-  it('unblocking: block rules out, Shorts rule back only if Shorts are hidden', () => {
+  it('a retired rule 2 left in an existing profile is removed (blocked or not)', () => {
+    expect(diffRules([MAIN_FRAME_RULE, OLD_SUB_FRAME_RULE], buildRules({ blocked: true, hideShorts: true }))).toEqual({
+      addRules: [],
+      removeRuleIds: [2],
+    });
+    expect(diffRules([OLD_SUB_FRAME_RULE, SHORTS_RULE], buildRules({ blocked: false, hideShorts: true }))).toEqual({
+      addRules: [],
+      removeRuleIds: [2],
+    });
+  });
+
+  it('unblocking: block rule out, Shorts rule back only if Shorts are hidden', () => {
     const blocked = buildRules({ blocked: true, hideShorts: true });
     expect(diffRules(blocked, buildRules({ blocked: false, hideShorts: true }))).toEqual({
       addRules: [SHORTS_RULE],
-      removeRuleIds: [1, 2],
+      removeRuleIds: [1],
     });
     expect(diffRules(blocked, buildRules({ blocked: false, hideShorts: false }))).toEqual({
       addRules: [],
-      removeRuleIds: [1, 2],
+      removeRuleIds: [1],
     });
   });
 
@@ -183,18 +204,40 @@ describe('syncRules', () => {
   });
 
   it('block → unblock round trip leaves exactly the Shorts rule', async () => {
-    const dnr = fakeDnr([SHORTS_RULE]);
+    const dnr = fakeDnr([SHORTS_RULE, OLD_SUB_FRAME_RULE]);
     await syncRules({ blocked: true, hideShorts: true }, dnr.api);
-    expect(dnr.rules().map((r) => r.id).sort()).toEqual([1, 2]);
+    expect(dnr.rules()).toEqual([MAIN_FRAME_RULE]);
     await syncRules({ blocked: false, hideShorts: true }, dnr.api);
     expect(dnr.rules()).toEqual([SHORTS_RULE]);
   });
 
-  it('rejects when the API fails, and later syncs still run', async () => {
+  it('a failing incremental update falls back to replacing every dynamic rule', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const stale = { ...SHORTS_RULE, priority: 5 };
+    const dnr = fakeDnr([stale, { id: 7, action: { type: 'block' }, condition: { urlFilter: 'x' } }]);
+    vi.mocked(dnr.api.updateDynamicRules).mockRejectedValueOnce(new Error('Rule with id 3 is invalid'));
+    expect(await syncRules({ blocked: true, hideShorts: true }, dnr.api)).toEqual({
+      removeRuleIds: [3, 7],
+      addRules: [MAIN_FRAME_RULE],
+    });
+    expect(dnr.rules()).toEqual([MAIN_FRAME_RULE]);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('rejects when even the full replace fails, and later syncs still run', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const dnr = fakeDnr();
-    vi.mocked(dnr.api.updateDynamicRules).mockRejectedValueOnce(new Error('quota'));
+    vi.mocked(dnr.api.updateDynamicRules).mockRejectedValueOnce(new Error('quota')).mockRejectedValueOnce(new Error('quota'));
     await expect(syncRules({ blocked: false, hideShorts: true }, dnr.api)).rejects.toThrow('quota');
     await syncRules({ blocked: false, hideShorts: true }, dnr.api);
     expect(dnr.rules()).toEqual([SHORTS_RULE]);
+  });
+
+  it('rejects when the rules read back differ (an update that silently did nothing)', async () => {
+    const dnr = fakeDnr();
+    vi.mocked(dnr.api.updateDynamicRules).mockResolvedValueOnce(undefined);
+    await expect(syncRules({ blocked: true, hideShorts: true }, dnr.api)).rejects.toThrow('DNR rules not applied (wanted ids [1])');
+    await syncRules({ blocked: true, hideShorts: true }, dnr.api);
+    expect(dnr.rules().map((r) => r.id)).toEqual([1]);
   });
 });

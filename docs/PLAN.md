@@ -32,8 +32,8 @@ tested automatically and in the user's real Chrome, built by agents in a build-t
 | Git | **Private GitHub repo `AntiBrainRot`, created before anything else.** Commit + push after every successful step. Commits authored by the user only: **no `Co-Authored-By` trailer, no body, just a single `-m "<message>"` line** (e.g. `feat: add time accounting core`) |
 
 Recommended defaults for the open minor points (change at approval if wanted): music.youtube.com and m.youtube.com are
-counted and blocked; embeds on other sites are blocked during lockout but not counted; block page shows reason + countdown,
-no settings link.
+counted and blocked; embeds on other sites are never blocked or counted (user decision 2026-12-20, Step 5 fix; their
+"Watch on YouTube" link is a top-level YouTube load and is blocked); block page shows reason + countdown, no settings link.
 ⚠️ Note: with 60/60/60 the session cap and daily budget are hit at the same moment, so the cooldown never kicks in.
 Defaults stay as chosen; the settings page makes it easy to set e.g. session 30 / cooldown 60.
 
@@ -46,8 +46,9 @@ Defaults stay as chosen; the settings page makes it easy to set e.g. session 30 
   `mutate()`; no `setInterval`; listeners at top level; `evaluateAndApply(now)` on every message/alarm/startup →
   status, DNR rules, alarms, pushes. Router validates sender (`saveSettings` only from the options page; `dev:*` compiled out of prod).
 - **Pure core** `lib/core/` (accounting, evaluate, warnings, time, settings, constants), no browser APIs, `now` passed in, ~100% unit-tested.
-- **Blocking**: DNR dynamic rules, (1) redirect `main_frame` youtube.com/youtu.be/youtube-nocookie → `/blocked.html`,
-  (2) block `sub_frame` embeds, (3) Shorts → watch redirect when not blocked; plus `tabs.onUpdated` fallback and
+- **Blocking**: DNR dynamic rules, (1) redirect `main_frame` youtube.com/youtu.be/youtube-nocookie → `/blocked.html`
+  (embeds on other sites are never blocked or counted; id 2, an earlier embed-blocking rule, is retired and removed from
+  existing profiles), (3) Shorts → watch redirect when not blocked; plus `tabs.onUpdated` fallback and
   content-script check on start/`pageshow` (bfcache, YouTube SW). One `abr-wake` alarm at the earliest of cooldown end /
   midnight / next warning; status is also re-evaluated lazily so late alarms never keep you blocked.
 - **Accounting**: add `min(t - lastAccrualAt, MAX_GAP)` only if some tab beat visibly within MAX_GAP (20 s prod, 5 s dev);
@@ -61,7 +62,7 @@ Defaults stay as chosen; the settings page makes it easy to set e.g. session 30 
   `global.d.ts` (test hook typing). Imported as `@/types/...` (WXT built-in alias).
 - **Build flavours** (`import.meta.env.MODE`): `production` (minutes, no hooks), `development` (`wxt` dev server, seconds allowed,
   dev bridge), `e2e` (`wxt build --mode e2e`). `scripts/check-prod-bundle.mjs` fails if dev hooks or `tabs`/`scripting` perms leak into prod.
-- Permissions: `storage, alarms, declarativeNetRequest, notifications`; hosts `*://*.youtube.com/*, *://youtu.be/*, *://*.youtube-nocookie.com/*`; `blocked.html` web-accessible.
+- Permissions: `storage, alarms, declarativeNetRequest, notifications`; hosts `*://*.youtube.com/*, *://youtu.be/*, *://*.youtube-nocookie.com/*`; `blocked.html` web-accessible to `<all_urls>` (needed so a YouTube link on another site lands on the blocked page; trade-off: any site can detect that the extension is installed).
 
 ## File tree (key files)
 ```
@@ -124,7 +125,7 @@ When green: `git add -A && git commit -m "<single line>" && git push`, no body, 
 - `git log` shows one-line commits authored by the user only, all pushed to the private repo.
 
 ## Risks
-YouTube DOM changes (fail-closed CSS + `@live` tests + SELECTORS.md); DNR redirects for navigations started from other sites need `blocked.html` web-accessible to all sites (otherwise Chrome's own error page, YouTube still blocked; see Step 5 probes); late alarms (lazy re-evaluation); WXT runner may not load into Chrome 159 (fallback: Playwright Chromium / manual Load unpacked); testing in real Chrome affects the user's actual YouTube while the dev build is loaded; known escape hatches by design: settings page, disabling the extension, incognito (unless allowed), other browsers/profiles,
+YouTube DOM changes (fail-closed CSS + `@live` tests + SELECTORS.md); DNR redirects for navigations started from other sites need `blocked.html` web-accessible to all sites, so it is (`<all_urls>`, user-approved), which lets any website detect that AntiBrainRot is installed by requesting `chrome-extension://<id>/blocked.html` (a fingerprinting signal; no data is exposed); a missed WXT hot reload can leave the real browser running older code (check with the dev bridge `rules` command: `revision` and `contentRevision`); late alarms (lazy re-evaluation); WXT runner may not load into Chrome 159 (fallback: Playwright Chromium / manual Load unpacked); testing in real Chrome affects the user's actual YouTube while the dev build is loaded; known escape hatches by design: settings page, disabling the extension, incognito (unless allowed), other browsers/profiles,
 setting the system clock forward (no trusted time source; clock set back and time-zone changes are handled; see Session semantics).
 
 ## Status
@@ -135,7 +136,7 @@ setting the system clock forward (no trusted time source; clock set back and tim
 | 2 | `types/*` + `lib/core/*` | Done (116 unit tests, 100% statement/branch coverage on `lib/core`; review fixes: TZ-safe rollover, clock-back rebase, NaN fail-closed, warning re-arm, exact-allow-list prod check) |
 | 3 | Selectors, `hide.css`, flags, Shorts redirect | Done (real Chrome verified 2026-12-20) (fail-closed `hide.css`, `lib/content/{flags,shorts}.ts`, DNR Shorts rule id 3 in `lib/background/blocking.ts`; 173 unit tests, 12 e2e; selectors in `docs/SELECTORS.md`) |
 | 4 | Background store/clock/router, heartbeat, alarms, dev hooks | Done (`lib/background/{store,clock,router,controller,alarms,notify,dev}.ts`, `lib/content/{heartbeat,dev-bridge}.ts`, read-only popup; content script gets settings only by message; probes: `storage.local.setAccessLevel(TRUSTED_CONTEXTS)` works, `tabs.query({url})` works with host permissions only, headless Chromium cannot hide a tab (hidden-tab rule unit-tested), pagehide beat is lost on cross-process navigations (harmless, stale entry expires after MAX_GAP); 262 unit tests, 20 e2e) |
-| 5 | Warnings + blocking | Automated done, awaiting real-Chrome check (`lib/content/{toast,block}.ts`, `lib/background/enforce.ts`, block rules 1/2 in `lib/background/blocking.ts`, `lib/shared/{status-text,blocked-view}.ts`, blocked page, popup block reason; 378 unit tests, 38 e2e; probes below; one config change recommended: `blocked.html` web-accessible to `<all_urls>`, see Step 5 probes) |
+| 5 | Warnings + blocking | Automated done, awaiting real-Chrome re-check after the robustness fix (`lib/content/{toast,block}.ts`, `lib/background/enforce.ts`, block rule 1 in `lib/background/blocking.ts` (embeds never blocked), `lib/shared/{status-text,blocked-view,revision}.ts`, blocked page, popup block reason, dev bridge `rules`; `blocked.html` web-accessible to `<all_urls>`; 386 unit tests, 39 e2e; probes and the real-Chrome failure analysis below) |
 | 6 | Options page + popup | Not started |
 | 7 | Scripts, CI, TESTING/PRIVACY docs, README | Not started (minimal `start`/`launch`/`dev:real` scripts exist from Step 1; `docs/HOW_TO.md` written early, replaces RUNNING/DEPLOYMENT) |
 | 8 | `docs/main.md` + `docs/architecture.html` | Not started |
@@ -171,6 +172,8 @@ All rules live in pure functions (`now` is always a parameter); the background o
 - **Session:** IDLE (nothing used) → ACTIVE (first counted time) → COOLDOWN when session usage reaches the session cap.
   The cooldown lasts `cooldownMs` from the moment the cap was actually crossed; when it ends the session is IDLE again (fresh cap).
   A break with no counted time at least as long as the cooldown also resets the session to IDLE; a shorter break does not.
+- **Embeds:** YouTube players embedded in other sites are never blocked and never counted (the content script only runs
+  in the top frame of youtube.com pages); a top-level YouTube page opened from an embed is blocked like any other.
 - **Blocked** when the daily budget is used up (reason `daily`, until next local midnight) and/or a cooldown is running
   (reason `cooldown`, until cooldown end). With both, both reasons are shown and the block lasts until the later end.
   Nothing is counted while blocked, and usage never goes past a limit.
@@ -191,16 +194,32 @@ All rules live in pure functions (`now` is always a parameter); the background o
 ## Probe results (Step 5, 2026-12-20)
 | Probe | Result |
 |---|---|
-| Does DNR `requestDomains` match subdomains? | **Yes.** `requestDomains: ['youtube.com', 'youtu.be', 'youtube-nocookie.com']` redirects `youtube.com`, `www.`, `m.` and `music.youtube.com` and blocks `www.youtube-nocookie.com` / `www.youtube.com` embeds (`tests/e2e/blocking.spec.ts`). |
-| Does the DNR redirect apply to navigations started from another site? | **Only if `blocked.html` is web-accessible to that site.** A link click or `window.open` on example.com while blocked is matched by rule 1, but Chrome refuses a redirect to an extension resource whose `web_accessible_resources.matches` do not cover the initiator: the tab shows Chrome's "blocked by an extension" error page (`chrome-error://chromewebdata/`). YouTube still never loads (no request reaches the network), but our blocked page is not shown, and `tabs.onUpdated` sees no URL for that error page, so the guard cannot fix it. Verified on a scratch copy of the e2e build: with `matches: ['<all_urls>']` for `blocked.html` (with or without `use_dynamic_url`) the same clicks land on `blocked.html` and the whole blocking/warnings suite passes. **Recommended config change (not applied, it would restart the running dev server):** in `wxt.config.ts` set `web_accessible_resources: [{ resources: ['blocked.html'], matches: ['<all_urls>'] }]`. Cost: any site can detect that the extension is installed by probing `chrome-extension://<id>/blocked.html`. The e2e test reads the built manifest and asserts the blocked page automatically once the change is in. |
+| Does DNR `requestDomains` match subdomains? | **Yes.** `requestDomains: ['youtube.com', 'youtu.be', 'youtube-nocookie.com']` redirects `youtube.com`, `www.`, `m.` and `music.youtube.com` and top-level `www.youtube-nocookie.com` pages (`tests/e2e/blocking.spec.ts`). (The embed-blocking `sub_frame` rule that also confirmed it for embeds was later removed by user decision.) |
+| Does the DNR redirect apply to navigations started from another site? | **Only if `blocked.html` is web-accessible to that site.** A link click or `window.open` on example.com while blocked is matched by rule 1, but Chrome refuses a redirect to an extension resource whose `web_accessible_resources.matches` do not cover the initiator: the tab shows Chrome's "blocked by an extension" error page (`chrome-error://chromewebdata/`). YouTube still never loads (no request reaches the network), but our blocked page is not shown, and `tabs.onUpdated` sees no URL for that error page, so the guard cannot fix it. Verified on a scratch copy of the e2e build: with `matches: ['<all_urls>']` for `blocked.html` (with or without `use_dynamic_url`) the same clicks land on `blocked.html` and the whole blocking/warnings suite passes. **Applied (user-approved):** `wxt.config.ts` makes `blocked.html` web-accessible to `<all_urls>` (exactly that, checked by `scripts/check-prod-bundle.mjs`), and cross-site links now land on the blocked page (`tests/e2e/blocking.spec.ts`). Cost: any site can detect that the extension is installed by probing `chrome-extension://<id>/blocked.html`. |
 | `tabs.update` without the `tabs` permission | **Works.** The e2e build has no `tabs` permission; `tabs.update(tabId, { url: blocked page })` moves tabs that cannot answer the block push (top-level youtube-nocookie page, DNR gaps via the `tabs.onUpdated` guard). `tabs.query({ url })` returns `tab.url` and `tabs.onUpdated` gives `changeInfo.url` for host-permission URLs only. |
 | `chrome.notifications` in headless Chromium | `notifications.create` works and `notifications.getAll()` lists `abr-warning`. |
 | Closed shadow root in e2e | Playwright locators cannot see into it; `DOM.getDocument({ pierce: true })` over CDP can (`readToast` in `tests/e2e/helpers/youtube.ts`). |
 
 Step 5 behaviour notes:
+- Embeds are never blocked (user decision): only rule 1 (top-level loads) while blocked; a leftover rule 2 is removed by `syncRules`.
 - Block push only on the transition to blocked (also once when a worker starts while blocked). A content script answers `{ blocked }`, pauses/mutes every `<video>`/`<audio>` (and keeps pausing on `play`, capture listener on `window`) and `location.replace`s to `blocked.html?from=<url>`; tabs that do not answer get `tabs.update`; a sweep after 2 s moves any YouTube tab still open. Tabs that left (and any tab whose heartbeat is answered "blocked") are forgotten for accounting at once.
 - Content-script check at start and on `pageshow` (bfcache) through the heartbeat reply; `tabs.onUpdated` guard for page loads DNR misses.
 - Blocked page: reason(s) with their end times, "Available again at HH:MM" (`00:00 tomorrow` for the daily reset), live countdown, today's usage; no buttons, no inputs, no settings link. At 0 it asks `getStatus` (lazy re-evaluation) and polls every 5 s; when unblocked it shows "YouTube is available again" with a link to `?from=` (only http(s) YouTube URLs, else youtube.com). Non-production builds only: `blocked.html#abr-reset` runs `dev:reset` (for manual tests in the real browser while blocked; compiled out of production).
+- **Real-Chrome check failure (fixed 2026-12-20, `fix: make blocking enforcement robust in real Chrome`):** in the
+  user's Chrome (dev server mode, profile with Step 3/4 state) neither the toast, nor the tab redirect, nor DNR rule 1
+  happened, and Chrome recorded no extension errors. Reproduction in Playwright Chromium with the committed Step 5 code,
+  pre-seeded Step 3/4 state (old Shorts rule shape, an unknown rule id, fired warnings, stale tab entries) and four
+  service-worker restarts mid-session (`tests/e2e/real-setup.spec.ts`) showed the toast, redirected every tab and
+  installed the rule; the dev build itself also passes the blocking/warning specs in Chromium. Every failing effect
+  of the new code logs `[abr] ... failed` (which Chrome would have listed under Errors), and all three independent
+  paths (DNR, block push with `tabs.update` fallback, content-script redirect) failed together, which matches
+  pre-Step-5 code running: most likely a missed WXT hot reload left an older background and content script loaded.
+  Hardening: every effect (DNR, alarm, each push, notification) runs isolated with a 10 s timeout, so a throw, a
+  rejection or a hang never skips the others, and failures are kept for diagnostics; `syncRules` falls back to
+  replacing all dynamic rules when the incremental update fails and verifies the rules by reading them back; the content
+  script blocks on any "blocked" answer to its own requests (heartbeat reply, `getStatus` at start and on `pageshow`)
+  without the push stamp gate; dev bridge `rules` (non-prod) returns the background `revision`, installed rules, applied
+  phase, recent effect errors and the wake alarm, and every bridge reply carries the content script's `contentRevision`.
 - Fixed: `dev:reset` built the fresh state from a later `wall()` than the evaluation time, so the clock-back rebase put `dayResetsAt` a few ms before midnight (showed "23:59").
 
 ## Probe results (Step 1, 2026-12-20)

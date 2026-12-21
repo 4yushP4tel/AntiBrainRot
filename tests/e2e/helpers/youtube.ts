@@ -135,3 +135,21 @@ export async function readToast(page: Page): Promise<{ text: string; mode: strin
     await cdp.detach();
   }
 }
+
+/** Runs a dev-bridge command from the page's main world (as DevTools / Claude in Chrome would). */
+export function bridge(page: Page, data: Record<string, unknown>): Promise<{ ok: boolean; value?: unknown; error?: string }> {
+  return page.evaluate(
+    (d) =>
+      new Promise<{ ok: boolean; value?: unknown; error?: string }>((resolve) => {
+        const id = Math.random();
+        addEventListener('message', function onReply(e) {
+          if (e.data?.source === 'abr-dev-reply' && e.data.id === id) {
+            removeEventListener('message', onReply);
+            resolve(e.data);
+          }
+        });
+        postMessage({ source: 'abr-dev', id, ...d }, '*');
+      }),
+    data,
+  );
+}

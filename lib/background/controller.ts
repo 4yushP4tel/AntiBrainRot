@@ -66,7 +66,29 @@ export interface Controller {
   getContentConfig(): Promise<ContentConfig>;
   saveSettings(settings: unknown): Promise<SaveSettingsResponse>;
   contentConfig(settings: Settings): ContentConfig;
+  /** Effect failures and the applied phase (dev diagnostics; nothing secret). */
+  diagnostics(): ControllerDiagnostics;
 }
+
+/** An effect (DNR, alarm, push, notification) that failed; kept for the dev `rules` diagnostics. */
+export interface EffectError {
+  what: string;
+  message: string;
+  at: number;
+}
+
+export interface ControllerDiagnostics {
+  /** Phase applied last in this worker's life (null before the first evaluation). */
+  lastPhase: Phase | null;
+  /** Most recent effect failures, newest last (at most `MAX_EFFECT_ERRORS`). */
+  errors: EffectError[];
+  /** Evaluations whose effects ran in this worker's life. */
+  evaluations: number;
+}
+
+/** An effect that has not settled after this long is reported as failed, so it never stalls the others. */
+export const EFFECT_TIMEOUT_MS = 10_000;
+export const MAX_EFFECT_ERRORS = 10;
 
 /** What makes a status push worth sending (not the counters, which change on every beat). */
 const statusKey = (s: StatusSnapshot): string => JSON.stringify([s.phase, s.block, s.settings]);
@@ -93,35 +115,70 @@ export function createController(deps: ControllerDeps): Controller {
     blockedUrl: deps.blockedUrl,
   });
 
-  const quietly = (what: string, p: Promise<unknown>): Promise<unknown> =>
-    p.catch((error: unknown) => console.error(`[abr] ${what} failed`, error));
+  const errors: EffectError[] = [];
+  let evaluations = 0;
+
+  /**
+   * Runs one effect in isolation: a synchronous throw, a rejection or a hang (after `EFFECT_TIMEOUT_MS`)
+   * is logged with an `[abr]` prefix and recorded, and never stops the other effects.
+   */
+  function quietly(what: string, run: () => Promise<unknown>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let effect: Promise<unknown>;
+    try {
+      effect = Promise.resolve(run());
+    } catch (error) {
+      effect = Promise.reject(error);
+    }
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`timed out after ${EFFECT_TIMEOUT_MS} ms`)), EFFECT_TIMEOUT_MS);
+    });
+    return Promise.race([effect, timeout]).then(
+      () => clearTimeout(timer),
+      (error: unknown) => {
+        clearTimeout(timer);
+        const message = error instanceof Error ? error.message : String(error);
+        errors.push({ what, message, at: wall() });
+        if (errors.length > MAX_EFFECT_ERRORS) errors.shift();
+        console.error(`[abr] ${what} failed: ${message}`, error);
+      },
+    );
+  }
 
   async function applyEffects(result: Evaluation, settings: Settings, offsetMs: number): Promise<void> {
     const { status, stamp } = result;
-    await quietly('DNR sync', deps.syncRules({ blocked: status.phase === 'blocked', hideShorts: settings.hide.shorts }));
-    await quietly('wake alarm', deps.scheduleWake(toRealTime(result.nextWakeAt, offsetMs, flavor)));
+    evaluations++;
+    // Each effect is isolated (see `quietly`): a failing or hanging one never skips the others.
+    // Rules and the alarm first (so an unblock has lifted the rules before the pages hear about it).
+    await Promise.all([
+      quietly('DNR sync', () => deps.syncRules({ blocked: status.phase === 'blocked', hideShorts: settings.hide.shorts })),
+      quietly('wake alarm', () => deps.scheduleWake(toRealTime(result.nextWakeAt, offsetMs, flavor))),
+    ]);
 
     const config = contentConfig(settings);
     const configKey = JSON.stringify(config);
     if (configKey !== lastConfigKey) {
       lastConfigKey = configKey;
-      void quietly('config push', deps.pushToTabs({ type: 'config', config, stamp }));
+      void quietly('config push', () => deps.pushToTabs({ type: 'config', config, stamp }));
     }
     const key = statusKey(status);
     if (key !== lastStatusKey) {
       lastStatusKey = key;
-      void quietly('status push', deps.pushToTabs({ type: 'status', status, stamp }));
-      void quietly('status push (pages)', deps.pushToPages({ type: 'status', status, stamp }));
+      void quietly('status push', () => deps.pushToTabs({ type: 'status', status, stamp }));
+      void quietly('status push (pages)', () => deps.pushToPages({ type: 'status', status, stamp }));
     }
     const enteredBlock = status.phase === 'blocked' && lastPhase !== 'blocked';
     lastPhase = status.phase;
-    if (enteredBlock && status.block) void quietly('block', deps.enforceBlock({ type: 'block', block: status.block, stamp }));
+    if (enteredBlock && status.block) {
+      const block = status.block;
+      void quietly('block', () => deps.enforceBlock({ type: 'block', block, stamp }));
+    }
 
     // The ledger already recorded these as fired, so each shows once (toast and/or system notification).
     for (const event of result.warnings) {
       const toast = warningToast(event, settings);
-      if (settings.warnings.inPageToast) void quietly('warning push', deps.pushToTabs({ type: 'warning', event, toast, stamp }));
-      if (settings.warnings.systemNotification) void quietly('notification', deps.showNotification(toast));
+      if (settings.warnings.inPageToast) void quietly('warning push', () => deps.pushToTabs({ type: 'warning', event, toast, stamp }));
+      if (settings.warnings.systemNotification) void quietly('notification', () => deps.showNotification(toast));
     }
   }
 
@@ -186,5 +243,7 @@ export function createController(deps: ControllerDeps): Controller {
     return { ok: true, status: result.status };
   }
 
-  return { evaluateAndApply, heartbeat, tabGone, getStatus, getContentConfig, saveSettings, contentConfig };
+  const diagnostics = (): ControllerDiagnostics => ({ lastPhase, errors: errors.map((e) => ({ ...e })), evaluations });
+
+  return { evaluateAndApply, heartbeat, tabGone, getStatus, getContentConfig, saveSettings, contentConfig, diagnostics };
 }

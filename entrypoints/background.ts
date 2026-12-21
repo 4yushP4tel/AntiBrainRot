@@ -68,6 +68,7 @@ export default defineBackground({
         wakeAlarmAt: async () => (await browser.alarms.get(WAKE_ALARM))?.scheduledTime ?? null,
         reload: () => browser.runtime.reload(),
         reviveTabs: () => reviveOrphanedTabs(),
+        dynamicRules: () => browser.declarativeNetRequest.getDynamicRules(),
       };
       dev = createDevHandler(devDeps);
       globalThis.__abrTest = createTestHook(devDeps, dev);

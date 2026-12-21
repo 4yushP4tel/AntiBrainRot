@@ -1,8 +1,8 @@
 // Blocking end to end: DNR rules, block push + tab redirect, fallbacks, the blocked page and unblocking.
 // Probes recorded in docs/PLAN.md: `requestDomains` matches subdomains; `tabs.update` works without the
 // `tabs` permission; a DNR redirect to the extension page for a navigation STARTED BY ANOTHER SITE (link,
-// window.open on example.com) is refused unless blocked.html is web-accessible to that site: the tab then
-// shows Chrome's "blocked by an extension" error page (YouTube still never loads).
+// window.open on example.com) needs blocked.html web-accessible to that site (hence `<all_urls>`).
+// Embeds on other sites are never blocked or counted.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserContext, Page, Worker } from '@playwright/test';
@@ -41,7 +41,7 @@ async function blockNow(sw: Worker): Promise<void> {
   await setLimits(sw, { dailyLimitMs: M });
   const status = await setUsage(sw, { dailyUsedMs: M });
   expect(status.phase).toBe('blocked');
-  await expect.poll(() => ruleIds(sw)).toEqual([1, 2]);
+  await expect.poll(() => ruleIds(sw)).toEqual([1]);
 }
 
 /** Navigates and tolerates the navigation being redirected or aborted (the final URL is what matters). */
@@ -81,7 +81,7 @@ test('hitting the limit pauses the playing video and sends every YouTube tab to 
   expect(logs).toContain('abr-test: video paused');
   expect(new URL(player.url()).searchParams.get('from')).toBe(`${YT}/watch?v=a&play=1`);
   expect(new URL(embedTab.url()).searchParams.get('from')).toBe('https://www.youtube-nocookie.com/embed/top');
-  expect(await ruleIds(serviceWorker)).toEqual([1, 2]);
+  expect(await ruleIds(serviceWorker)).toEqual([1]);
   // Tabs on the blocked page do not count.
   await expect.poll(() => visibleTabCount(serviceWorker)).toBe(0);
   expect((await getState(serviceWorker)).status.dailyUsedMs).toBe(M);
@@ -108,16 +108,15 @@ test('while blocked every way to YouTube ends on the blocked page', async ({ con
   expect(server.navigations).toEqual([]);
 });
 
-test('while blocked a link or window.open on another site never loads YouTube', async ({
+test('while blocked a link or window.open on another site lands on the blocked page', async ({
   context,
   serviceWorker,
   extensionId,
 }) => {
   await blockNow(serviceWorker);
-  // With blocked.html web-accessible to YouTube only, Chrome refuses the redirect for a cross-site
-  // initiator and shows its own "blocked by an extension" error page; with it open to all sites the tab
-  // lands on our blocked page. YouTube never loads either way.
-  const landing = blockedPageOpenToAllSites ? blockedPage(extensionId) : /^chrome-error:\/\/chromewebdata\/$/;
+  // blocked.html is web-accessible to every site, so Chrome allows the redirect for a cross-site initiator.
+  expect(blockedPageOpenToAllSites).toBe(true);
+  const landing = blockedPage(extensionId);
   const page = await open(context, HOST_URL);
   await page.click('#yt-link');
   await expect(page).toHaveURL(landing);
@@ -142,7 +141,7 @@ test('fallbacks when DNR misses a page load: content-script check and the tabs.o
   await blockNow(serviceWorker);
   const dropBlockRules = () =>
     serviceWorker.evaluate(() =>
-      (globalThis as unknown as { chrome: ChromeApi }).chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [1, 2] }),
+      (globalThis as unknown as { chrome: ChromeApi }).chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [1] }),
     );
 
   // A YouTube page that loads anyway (as from YouTube's own service worker or the bfcache).
@@ -160,22 +159,30 @@ test('fallbacks when DNR misses a page load: content-script check and the tabs.o
   await expect.poll(() => visibleTabCount(serviceWorker)).toBe(0);
 });
 
-test('embeds on other sites load normally but fail while blocked', async ({ context, serviceWorker }) => {
+test('embeds on other sites keep working while blocked and are never counted; "Watch on YouTube" is blocked', async ({
+  context,
+  serviceWorker,
+  extensionId,
+}) => {
+  await blockNow(serviceWorker);
   const page = await open(context, HOST_URL);
   for (const id of ['#embed-nocookie', '#embed-yt']) {
     await expect(page.frameLocator(id).locator('#embed-ok')).toHaveText('EMBED OK');
   }
   expect(server.embeds).toHaveLength(2);
+  // No content script in embeds: nothing beats, nothing is counted.
+  await page.waitForTimeout(2_500);
+  const state = await getState(serviceWorker);
+  expect(state.usage.visibleTabs).toEqual({});
+  expect(state.status.dailyUsedMs).toBe(M);
 
-  await blockNow(serviceWorker);
-  await go(page, HOST_URL);
-  await page.waitForLoadState('load');
-  const frames = page.frames().filter((f) => f !== page.mainFrame());
-  expect(frames).toHaveLength(2);
-  for (const frame of frames) {
-    expect(await frame.locator('#embed-ok').count()).toBe(0);
-  }
-  expect(server.embeds).toHaveLength(2); // no new embed request reached the network
+  // The embed's "Watch on YouTube" link opens youtube.com at top level: the block applies.
+  const [tab] = await Promise.all([
+    context.waitForEvent('page'),
+    page.frameLocator('#embed-yt').locator('#watch-on-youtube').click(),
+  ]);
+  await expect(tab).toHaveURL(blockedPage(extensionId));
+  expect(server.navigations).toEqual([]);
 });
 
 test('the blocked page: reason, end time, countdown, usage and nothing to click', async ({
@@ -234,7 +241,7 @@ test('the cooldown ends: rules go, Shorts rule returns, the blocked page says so
   await setUsage(serviceWorker, { sessionUsedMs: 10 * S });
   await expect(page).toHaveURL(blockedPage(extensionId));
   await expect(page.getByTestId('heading')).toHaveText('YouTube is blocked');
-  expect(await ruleIds(serviceWorker)).toEqual([1, 2]);
+  expect(await ruleIds(serviceWorker)).toEqual([1]);
 
   await advanceClock(serviceWorker, 31 * S);
   expect((await fireAlarms(serviceWorker)).phase).toBe('ok');

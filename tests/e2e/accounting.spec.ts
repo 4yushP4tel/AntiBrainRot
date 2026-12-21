@@ -94,7 +94,7 @@ test('a limit lands on time (limit timer) and swaps the Shorts rule for the bloc
   expect(status.dailyUsedMs).toBe(5_000);
   expect(status.block?.reasons).toEqual(['daily']);
   expect(elapsed).toBeLessThan(7_500);
-  await expect.poll(async () => (await dynamicRules(serviceWorker)).map((r) => r.id).sort()).toEqual([1, 2]);
+  await expect.poll(async () => (await dynamicRules(serviceWorker)).map((r) => r.id).sort()).toEqual([1]);
 
   // Settings apply immediately even while blocked.
   await setLimits(serviceWorker, { dailyLimitMs: 60_000 });

@@ -1,6 +1,6 @@
 // Global typing for test hooks. Only present in non-production builds (never in the prod bundle;
 // scripts/check-prod-bundle.mjs fails the build if the hook name leaks).
-import type { DevCommand, ResponseOf } from './messages';
+import type { DevCommand, DevRulesInfo, ResponseOf } from './messages';
 import type { BuildFlavor, LimitSettings, Settings } from './settings';
 import type { StatusSnapshot, UsageState } from './state';
 
@@ -31,6 +31,8 @@ export interface AbrTestHook {
   reset: () => Promise<StatusSnapshot>;
   /** Runs the orphaned-tab check now (ignores the once-per-session flag); resolves with the reloaded tab ids. */
   reviveTabs: () => Promise<number[]>;
+  /** Installed DNR rules, applied phase and recent effect failures (same as the bridge command `rules`). */
+  rules: () => Promise<DevRulesInfo>;
 }
 
 declare global {

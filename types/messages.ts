@@ -43,7 +43,8 @@ export type DevCommand =
   | { type: 'dev:setLimits'; limits: Partial<LimitSettings> }
   | { type: 'dev:reset' }
   | { type: 'dev:reload' }
-  | { type: 'dev:fireAlarms' };
+  | { type: 'dev:fireAlarms' }
+  | { type: 'dev:rules' };
 
 export type AppRequest = HeartbeatRequest | GetContentConfigRequest | GetStatusRequest | SaveSettingsRequest;
 
@@ -60,6 +61,7 @@ export interface ResponseMap {
   'dev:reset': StatusSnapshot;
   'dev:reload': { ok: true };
   'dev:fireAlarms': StatusSnapshot;
+  'dev:rules': DevRulesInfo;
 }
 
 export type RequestType = RuntimeRequest['type'];
@@ -114,6 +116,21 @@ export interface BlockAck {
   blocked: boolean;
 }
 
+/** Answer of `dev:rules` (bridge command `rules`): what the background is enforcing right now. */
+export interface DevRulesInfo {
+  /** `CODE_REVISION` of the running background. */
+  revision: string;
+  phase: StatusSnapshot['phase'];
+  /** Installed dynamic DNR rules (`declarativeNetRequest.getDynamicRules()`). */
+  rules: unknown[];
+  /** Phase the background applied last, effect failures (newest last) and evaluations run. */
+  lastPhase: StatusSnapshot['phase'] | null;
+  errors: { what: string; message: string; at: number }[];
+  evaluations: number;
+  /** Real fire time of the wake alarm (null when none). */
+  wakeAlarmAt: number | null;
+}
+
 // ---- Dev bridge (non-production builds only) ----
 
 /**
@@ -132,6 +149,8 @@ export interface DevBridgeRequest {
 export interface DevBridgeReply {
   source: 'abr-dev-reply';
   id: string | number | null;
+  /** `CODE_REVISION` of the content script that answered. */
+  contentRevision?: string;
   ok: boolean;
   value?: unknown;
   error?: string;

@@ -6,15 +6,18 @@ import { BLOCKED_DOMAINS } from '@/lib/shared/urls';
 export type DnrRule = Browser.declarativeNetRequest.Rule;
 export type DnrUpdate = Browser.declarativeNetRequest.UpdateRuleOptions;
 
-/** Rule ids: 1 and 2 exist only while a limit is active; 3 only while not blocked and Shorts are hidden. */
+/**
+ * Rule ids: 1 exists only while a limit is active; 3 only while not blocked and Shorts are hidden. Id 2
+ * (an old embed-blocking rule) is retired: embeds on other sites are never blocked, and `syncRules`
+ * removes a rule 2 left in an existing profile like any other id it does not want.
+ */
 export const RULE_IDS = Object.freeze({
   blockMainFrame: 1,
-  blockSubFrame: 2,
   shortsRedirect: 3,
 });
 
 export interface RuleInputs {
-  /** A limit is active: page loads go to the blocked page and embeds are blocked. */
+  /** A limit is active: top-level YouTube page loads go to the blocked page (embeds keep working). */
   blocked: boolean;
   /** `settings.hide.shorts`. */
   hideShorts: boolean;
@@ -50,20 +53,11 @@ function blockMainFrameRule(): DnrRule {
   };
 }
 
-/** YouTube embedded in any page (iframes on other sites, youtube-nocookie players) fails to load. */
-function blockSubFrameRule(): DnrRule {
-  return {
-    id: RULE_IDS.blockSubFrame,
-    priority: 2,
-    action: { type: 'block' },
-    condition: { requestDomains: [...BLOCKED_DOMAINS], resourceTypes: ['sub_frame'] },
-  };
-}
-
 /** The dynamic rules that should be installed for the given state, sorted by id. */
 export function buildRules({ blocked, hideShorts }: RuleInputs): DnrRule[] {
   const rules: DnrRule[] = [];
-  if (blocked) rules.push(blockMainFrameRule(), blockSubFrameRule());
+  // Only top-level page loads: YouTube embedded in other sites (sub_frame) is never blocked or counted.
+  if (blocked) rules.push(blockMainFrameRule());
   // While blocked the Shorts redirect is pointless (every YouTube page load goes to the blocked page), so
   // it is only installed when not blocked; it comes back on unblock if Shorts are still hidden.
   else if (hideShorts) rules.push(shortsRedirectRule());
@@ -106,18 +100,41 @@ export interface DnrApi {
 
 let queue: Promise<unknown> = Promise.resolve();
 
+/** Ids of `rules`, sorted. */
+const idsOf = (rules: readonly DnrRule[]) => rules.map((r) => r.id).sort((a, b) => a - b);
+
+async function applyAndVerify(dnr: DnrApi, desired: DnrRule[]): Promise<DnrUpdate | null> {
+  const current = await dnr.getDynamicRules();
+  const update = diffRules(current, desired);
+  if (!update) return null;
+  try {
+    await dnr.updateDynamicRules(update);
+  } catch (error) {
+    // An installed rule the incremental update trips over (e.g. left by an older build): replace everything.
+    console.warn('[abr] DNR update failed, replacing all dynamic rules', error);
+    const replace: DnrUpdate = { removeRuleIds: idsOf(current), addRules: desired };
+    await dnr.updateDynamicRules(replace);
+    return replace;
+  }
+  return update;
+}
+
 /**
  * Makes the installed dynamic rules match `buildRules(inputs)`. Idempotent: reads the current rules and
- * only updates what differs. Calls are serialised, so concurrent syncs never race. Returns the update
- * that was applied (null if none was needed).
+ * only updates what differs (falling back to replacing all of them if that update fails), then reads the
+ * rules back and rejects if they still differ, so a silent DNR failure is reported. Calls are serialised,
+ * so concurrent syncs never race. Resolves with the update that was applied (null if none was needed).
  */
 export function syncRules(
   inputs: RuleInputs,
   dnr: DnrApi = browser.declarativeNetRequest,
 ): Promise<DnrUpdate | null> {
   const run = queue.then(async () => {
-    const update = diffRules(await dnr.getDynamicRules(), buildRules(inputs));
-    if (update) await dnr.updateDynamicRules(update);
+    const desired = buildRules(inputs);
+    const update = await applyAndVerify(dnr, desired);
+    if (update && diffRules(await dnr.getDynamicRules(), desired)) {
+      throw new Error(`DNR rules not applied (wanted ids [${idsOf(desired).join(', ')}])`);
+    }
     return update;
   });
   queue = run.catch(() => undefined);

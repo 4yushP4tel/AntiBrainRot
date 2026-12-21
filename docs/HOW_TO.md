@@ -264,12 +264,15 @@ Users get one-click install and automatic updates. Every version goes through Go
      |---|---|
      | `storage` | Saves the user's settings and today's usage locally on the device. |
      | `alarms` | Unblocks YouTube when a cooldown ends and resets the daily budget at midnight. |
-     | `declarativeNetRequest` | Redirects YouTube pages to the extension's block page when a limit is reached, and redirects Shorts URLs to the normal video player. |
+     | `declarativeNetRequest` | When a limit is reached, redirects top-level YouTube page loads to the extension's block page; otherwise redirects Shorts URLs to the normal video player. |
      | `notifications` | Shows warnings shortly before a time limit is reached. |
      | Host permissions `*://*.youtube.com/*`, `*://youtu.be/*`, `*://*.youtube-nocookie.com/*` | Hides elements on YouTube pages and counts time spent on YouTube only. No other sites are accessed. |
 
    - **Remote code:** No. All code ships inside the package.
    - **Data usage:** declare that no user data is collected or transmitted. Everything stays in `chrome.storage.local` on the user's device.
+   - **Web-accessible block page:** `blocked.html` is web-accessible to all sites (`<all_urls>`) so a YouTube link
+     followed from any website lands on the block page. Trade-off to mention in the privacy policy: any website can
+     detect that AntiBrainRot is installed by trying to load that page. No data is exposed through it.
    - **Privacy policy URL:** required. The repo is private, so the policy needs a public URL, for example
      `docs/PRIVACY.md` (planned for Step 7) published through GitHub Pages from a public repo, or a public gist.
 4. **Distribution** tab, visibility:

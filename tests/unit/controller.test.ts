@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import type { ToastPayload } from '@/types/content';
 import type { BackgroundPush } from '@/types/messages';
-import { createController } from '@/lib/background/controller';
+import { createController, EFFECT_TIMEOUT_MS, MAX_EFFECT_ERRORS } from '@/lib/background/controller';
 import { createStore, DEV_CLOCK_OFFSET_KEY, USAGE_STORAGE_KEY } from '@/lib/background/store';
 import { defaultSettings, SETTINGS_STORAGE_KEY } from '@/lib/core/settings';
 import { M, S, T0 } from './helpers/core';
@@ -244,8 +244,57 @@ describe('controller: effects', () => {
     deps.pushToTabs.mockRejectedValue(new Error('push'));
     expect((await controller.getStatus()).phase).toBe('ok');
     await new Promise((r) => setTimeout(r, 0));
-    expect(error).toHaveBeenCalledWith('[abr] DNR sync failed', expect.any(Error));
-    expect(error).toHaveBeenCalledWith('[abr] wake alarm failed', expect.any(Error));
+    expect(error).toHaveBeenCalledWith('[abr] DNR sync failed: dnr', expect.any(Error));
+    expect(error).toHaveBeenCalledWith('[abr] wake alarm failed: alarm', expect.any(Error));
+    expect(controller.diagnostics().errors.map((e) => e.what)).toEqual(
+      expect.arrayContaining(['DNR sync', 'wake alarm', 'config push', 'status push']),
+    );
+  });
+
+  it('a failing (even synchronously throwing) DNR sync and alarm never skip the block push or warnings', async () => {
+    const { controller, deps, blocks, notifications, tabs } = setup();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    deps.syncRules.mockImplementation(() => {
+      throw new Error('updateDynamicRules: invalid rule');
+    });
+    deps.scheduleWake.mockRejectedValue(new Error('alarm'));
+    await controller.saveSettings({ limits: { dailyLimitMs: 6 * M } });
+    await watchFor(controller, 4); // 5 min warning
+    expect(tabs.filter((p) => p.type === 'warning')).toHaveLength(1);
+    expect(notifications).toHaveLength(1);
+    await controller.saveSettings({ limits: { dailyLimitMs: M } });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(blocks).toHaveLength(1);
+    expect(controller.diagnostics()).toMatchObject({ lastPhase: 'blocked' });
+    expect(controller.diagnostics().errors.at(-1)).toMatchObject({ what: expect.any(String), message: expect.any(String) });
+  });
+
+  it('a hanging effect times out instead of stalling every later evaluation', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { controller, deps, blocks } = setup();
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      deps.syncRules.mockImplementationOnce(() => new Promise(() => undefined)); // never settles
+      const first = controller.evaluateAndApply('x');
+      await vi.advanceTimersByTimeAsync(EFFECT_TIMEOUT_MS + 1);
+      await first;
+      await controller.saveSettings({ limits: { dailyLimitMs: M } });
+      expect((await controller.saveSettings({ limits: { dailyLimitMs: M, sessionLimitMs: M } })).ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(controller.diagnostics().errors[0]).toMatchObject({ what: 'DNR sync', message: `timed out after ${EFFECT_TIMEOUT_MS} ms` });
+      expect(blocks).toHaveLength(0); // nothing used yet: limits of 1 min are not reached
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps at most MAX_EFFECT_ERRORS errors', async () => {
+    const { controller, deps } = setup();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    deps.scheduleWake.mockRejectedValue(new Error('alarm'));
+    for (let i = 0; i < MAX_EFFECT_ERRORS + 3; i++) await controller.evaluateAndApply('x');
+    expect(controller.diagnostics().errors).toHaveLength(MAX_EFFECT_ERRORS);
+    expect(controller.diagnostics().evaluations).toBe(MAX_EFFECT_ERRORS + 3);
   });
 
   it('converts the wake time to real time when a dev clock offset is set', async () => {

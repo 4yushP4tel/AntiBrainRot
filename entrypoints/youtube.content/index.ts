@@ -56,9 +56,25 @@ export default defineContentScript({
     // Status data is stamped like the config, so a late "blocked" never wins over a newer "ok".
     const blocker = startBlocker({ blockedUrl: browser.runtime.getURL('/blocked.html') });
     const statusGate = createStampGate();
-    const applyStatus = (status: StatusSnapshot | undefined, stamp: PushStamp) => {
-      if (statusGate.accept(stamp) && status?.phase === 'blocked') blocker.block();
+    /**
+     * Status from a push (stamped: only a newer one counts) or from this tab's own request (heartbeat
+     * reply / getStatus: always current, so a "blocked" answer always blocks, whatever the gate saw).
+     */
+    const applyStatus = (status: StatusSnapshot | undefined, stamp: PushStamp | null) => {
+      if (stamp !== null && !statusGate.accept(stamp)) return; // a push older than one already applied
+      if (status?.phase === 'blocked') blocker.block();
     };
+    // Its own check at start and when the page comes back from the back/forward cache, independent of the
+    // heartbeat (which may be delayed by a restarting worker).
+    const checkBlocked = () =>
+      void sendRequest({ type: 'getStatus' })
+        .then((status) => applyStatus(status, null))
+        .catch(() => undefined);
+    const onPageShow = (event: Event) => {
+      if (event.isTrusted) checkBlocked();
+    };
+    window.addEventListener('pageshow', onPageShow, { capture: true });
+    checkBlocked();
     const toaster = createToaster();
 
     // Messages from the background: liveness ping (lib/background/tabs.ts; an orphaned script cannot
@@ -92,7 +108,8 @@ export default defineContentScript({
       heartbeatMs: timingFor(parseFlavor(import.meta.env.MODE)).heartbeatMs,
       onResponse: (response) => {
         applyStamped(readHideSettings(response.config), response.stamp);
-        applyStatus(response.status, response.stamp);
+        statusGate.accept(response.stamp);
+        applyStatus(response.status, null); // the answer to this tab's own beat: always current
       },
       onInvalidated: () => shutdown(),
     });
@@ -114,6 +131,7 @@ export default defineContentScript({
       stopBridge();
       blocker.stop();
       toaster.dismiss();
+      window.removeEventListener('pageshow', onPageShow, { capture: true });
       try {
         browser.runtime.onMessage.removeListener(onMessage);
       } catch {

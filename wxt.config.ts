@@ -20,7 +20,10 @@ export default defineConfig({
     // Never add `tabs` or `scripting` here: scripts/check-prod-bundle.mjs fails the prod build if they appear.
     permissions: ['storage', 'alarms', 'declarativeNetRequest', 'notifications'],
     host_permissions: YOUTUBE_MATCHES,
-    web_accessible_resources: [{ resources: ['blocked.html'], matches: YOUTUBE_MATCHES }],
+    // Every site: a YouTube link followed from another site is redirected (DNR) to the blocked page only if
+    // the page is web-accessible to that site. Trade-off (user-approved): sites can detect the extension.
+    // scripts/check-prod-bundle.mjs enforces exactly this entry.
+    web_accessible_resources: [{ resources: ['blocked.html'], matches: ['<all_urls>'] }],
   }),
   // Dev runner (`npm run dev`). `ABR_NO_BROWSER=1` (used by `npm run dev:real`) disables auto-launch
   // so the dev build can be loaded once via "Load unpacked" into the user's real Chrome profile.

@@ -6,6 +6,7 @@ import { createDevHandler, createTestHook, type DevDeps } from '@/lib/background
 import { createStore, DEV_CLOCK_OFFSET_KEY } from '@/lib/background/store';
 import { defaultSettings } from '@/lib/core/settings';
 import { DEV_BRIDGE_REPLY_SOURCE, startDevBridge, toBridgeRequest } from '@/lib/content/dev-bridge';
+import { CODE_REVISION } from '@/lib/shared/revision';
 import { M, S, T0 } from './helpers/core';
 
 let clock = T0;
@@ -25,7 +26,7 @@ function setup() {
     enforceBlock: async () => 0,
     showNotification: async () => undefined,
   });
-  const deps: DevDeps = { controller, store, flavor: 'e2e', wakeAlarmAt: async () => 123, reload: vi.fn(), reviveTabs: vi.fn(async () => [7]) };
+  const deps: DevDeps = { controller, store, flavor: 'e2e', wakeAlarmAt: async () => 123, reload: vi.fn(), reviveTabs: vi.fn(async () => [7]), dynamicRules: async () => [{ id: 3 }] };
   return { deps, handle: createDevHandler(deps), hook: createTestHook(deps), store };
 }
 
@@ -96,11 +97,28 @@ describe('dev commands', () => {
       enforceBlock: async () => 0,
       showNotification: async () => undefined,
     });
-    const hook = createTestHook({ controller, store, flavor: 'e2e', wakeAlarmAt: async () => null, reload: vi.fn(), reviveTabs: vi.fn(async () => []) });
+    const hook = createTestHook({ controller, store, flavor: 'e2e', wakeAlarmAt: async () => null, reload: vi.fn(), reviveTabs: vi.fn(async () => []), dynamicRules: async () => [] });
     await hook.reset();
     await hook.advanceClock(M);
     await hook.reset();
     expect((await hook.getState()).usage.dayResetsAt).toBe(new Date(2027, 0, 11).getTime());
+  });
+
+  it('rules reports the revision, installed rules, phase and effect diagnostics', async () => {
+    const { hook, handle } = setup();
+    await hook.setLimits({ dailyLimitMs: 10 * S });
+    await hook.setUsage({ dailyUsedMs: 10 * S });
+    const info = await hook.rules();
+    expect(info).toEqual({
+      revision: CODE_REVISION,
+      phase: 'blocked',
+      rules: [{ id: 3 }],
+      lastPhase: 'blocked',
+      errors: [],
+      evaluations: expect.any(Number),
+      wakeAlarmAt: 123,
+    });
+    expect(await handle({ type: 'dev:rules' })).toEqual(info);
   });
 
   it('fireAlarms re-evaluates (e.g. a cooldown that ended)', async () => {
@@ -140,6 +158,7 @@ describe('dev bridge (content script, non-production)', () => {
     });
     expect(toBridgeRequest({ source: 'abr-dev', cmd: 'dev:advanceClock', ms: 5 })).toEqual({ type: 'dev:advanceClock', ms: 5 });
     expect(toBridgeRequest({ source: 'abr-dev', cmd: 'status' })).toEqual({ type: 'getStatus' });
+    expect(toBridgeRequest({ source: 'abr-dev', cmd: 'rules' })).toEqual({ type: 'dev:rules' });
   });
 
   it('ignores everything else', () => {
@@ -175,9 +194,9 @@ describe('dev bridge (content script, non-production)', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(send).toHaveBeenCalledTimes(3);
     expect(posted).toEqual([
-      { source: 'abr-dev-reply', id: 1, ok: true, value: 'value' },
-      { source: 'abr-dev-reply', id: 'r', ok: false, error: 'nope' },
-      { source: 'abr-dev-reply', id: null, ok: true, value: 'value' },
+      { source: 'abr-dev-reply', contentRevision: CODE_REVISION, id: 1, ok: true, value: 'value' },
+      { source: 'abr-dev-reply', contentRevision: CODE_REVISION, id: 'r', ok: false, error: 'nope' },
+      { source: 'abr-dev-reply', contentRevision: CODE_REVISION, id: null, ok: true, value: 'value' },
     ]);
     stop();
     expect(listeners.size).toBe(0);

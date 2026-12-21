@@ -2,12 +2,13 @@
 // `entrypoints/background.ts` only references this module behind `import.meta.env.MODE !== 'production'`,
 // so it is compiled out of the production bundle (scripts/check-prod-bundle.mjs verifies that).
 import type { AbrTestHook, AbrTestState } from '@/types/global';
-import type { DevCommand, ResponseOf } from '@/types/messages';
+import type { DevCommand, DevRulesInfo, ResponseOf } from '@/types/messages';
 import type { BuildFlavor, LimitSettings } from '@/types/settings';
 import type { SessionState, StatusSnapshot } from '@/types/state';
 import { applySettingsChange, computeStatus } from '@/lib/core/evaluate';
 import { defaultSettings, sanitizeSettings } from '@/lib/core/settings';
 import { idleSession, initialUsageState } from '@/lib/core/usage';
+import { CODE_REVISION } from '@/lib/shared/revision';
 import type { Controller } from './controller';
 import type { Store } from './store';
 
@@ -21,6 +22,8 @@ export interface DevDeps {
   reload(): void;
   /** `reviveOrphanedTabs()` (lib/background/tabs.ts). */
   reviveTabs(): Promise<number[]>;
+  /** `declarativeNetRequest.getDynamicRules()`. */
+  dynamicRules(): Promise<unknown[]>;
 }
 
 type Obj = Record<string, unknown>;
@@ -97,6 +100,15 @@ export function createDevHandler(deps: DevDeps): (command: DevCommand) => Promis
         );
       case 'dev:fireAlarms':
         return status(controller.evaluateAndApply('alarm'));
+      case 'dev:rules': {
+        const [current, rules, wakeAlarmAt] = await Promise.all([
+          controller.getStatus(),
+          deps.dynamicRules(),
+          deps.wakeAlarmAt(),
+        ]);
+        const info: DevRulesInfo = { revision: CODE_REVISION, phase: current.phase, rules, wakeAlarmAt, ...controller.diagnostics() };
+        return info;
+      }
       case 'dev:reload':
         setTimeout(() => deps.reload(), 100);
         return { ok: true } satisfies ResponseOf<'dev:reload'>;
@@ -129,5 +141,6 @@ export function createTestHook(deps: DevDeps, handle = createDevHandler(deps)): 
     fireAlarms: () => dev({ type: 'dev:fireAlarms' }),
     reset: () => dev({ type: 'dev:reset' }),
     reviveTabs: () => deps.reviveTabs(),
+    rules: () => dev({ type: 'dev:rules' }),
   };
 }

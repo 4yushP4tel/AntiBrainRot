@@ -14,6 +14,8 @@ const FORBIDDEN_STRINGS = [
   'dev:reset',
   'dev:reload',
   'dev:fireAlarms',
+  'dev:rules',
+  'abr-reset',
 ];
 // Exact allow-lists: the prod manifest must request exactly these, nothing more, nothing less.
 const ALLOWED_PERMISSIONS = ['storage', 'alarms', 'declarativeNetRequest', 'notifications'];
@@ -40,6 +42,13 @@ if (!sameSet(hosts, ALLOWED_HOSTS)) {
 }
 for (const key of FORBIDDEN_MANIFEST_KEYS) {
   if (key in manifest) errors.push(`manifest.json must not contain "${key}"`);
+}
+// Exactly one web-accessible resource: the blocked page, for every site (so a YouTube link followed from any
+// site lands on it; accepted trade-off: sites can detect the extension). Nothing else may be exposed.
+const EXPECTED_WAR = [{ resources: ['blocked.html'], matches: ['<all_urls>'] }];
+const war = manifest.web_accessible_resources ?? [];
+if (JSON.stringify(war) !== JSON.stringify(EXPECTED_WAR)) {
+  errors.push(`manifest.json web_accessible_resources are ${JSON.stringify(war)}, expected exactly ${JSON.stringify(EXPECTED_WAR)}`);
 }
 if (/\(DEV\)/.test(manifest.name ?? '')) errors.push(`manifest name is "${manifest.name}" (dev build?)`);
 

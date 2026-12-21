@@ -3,6 +3,7 @@
 // Replies are posted back as `{ source: 'abr-dev-reply', id, ok, value | error }`. The content script only
 // starts this behind `import.meta.env.MODE !== 'production'`, so it is absent from the production bundle.
 import type { DevBridgeReply, RuntimeRequest } from '@/types/messages';
+import { CODE_REVISION } from '@/lib/shared/revision';
 
 export const DEV_BRIDGE_SOURCE = 'abr-dev';
 export const DEV_BRIDGE_REPLY_SOURCE = 'abr-dev-reply';
@@ -15,6 +16,7 @@ const COMMANDS: Readonly<Record<string, string>> = {
   reset: 'dev:reset',
   reload: 'dev:reload',
   fireAlarms: 'dev:fireAlarms',
+  rules: 'dev:rules',
   status: 'getStatus',
 };
 const PAYLOAD_KEYS = ['ms', 'dailyUsedMs', 'sessionUsedMs', 'limits'] as const;
@@ -40,7 +42,9 @@ export interface DevBridgeOptions {
 
 /** Starts listening for bridge messages. Returns a stop function. */
 export function startDevBridge({ send, win = window }: DevBridgeOptions): () => void {
-  const reply = (r: Omit<DevBridgeReply, 'source'>) => win.postMessage({ source: DEV_BRIDGE_REPLY_SOURCE, ...r }, '*');
+  // Every reply carries this content script's revision (compare with `rules` → `revision` of the background).
+  const reply = (r: Omit<DevBridgeReply, 'source' | 'contentRevision'>) =>
+    win.postMessage({ source: DEV_BRIDGE_REPLY_SOURCE, contentRevision: CODE_REVISION, ...r }, '*');
 
   const onMessage = (event: MessageEvent) => {
     if (event.source !== win) return;
