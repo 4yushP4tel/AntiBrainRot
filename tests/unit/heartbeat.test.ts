@@ -72,7 +72,43 @@ describe('startHeartbeat', () => {
   it('registers every listener on window in the capture phase', () => {
     const e = env();
     startHeartbeat({ send: sender().send, heartbeatMs: 1000, env: e.env });
-    expect(e.win.listeners.map((x) => [x.type, x.capture])).toEqual(WATCH_EVENTS.map((t) => [t, true]));
+    expect(e.win.listeners.map((x) => [x.type, x.capture])).toEqual([...WATCH_EVENTS, 'timeupdate'].map((t) => [t, true]));
+  });
+
+  it('PiP in a background tab under intensive timer throttling: the playing video timeupdate keeps beating (rate-limited)', async () => {
+    const e = env();
+    // Intensive throttling: the interval tick (almost) never runs.
+    e.win.setInterval = () => 0;
+    const s = sender();
+    startHeartbeat({ send: s.send, heartbeatMs: 1000, env: e.env });
+    await vi.advanceTimersByTimeAsync(0);
+    e.doc.visibilityState = 'hidden';
+    e.doc.pictureInPictureElement = {} as Element;
+    for (let i = 0; i < 16; i++) {
+      await vi.advanceTimersByTimeAsync(250); // timeupdate fires about 4 times a second while playing
+      e.win.emit('timeupdate');
+    }
+    // 4 s of playback: one beat per heartbeatMs (plus the start beat), all "watched".
+    expect(s.reasons()).toEqual(['start:v', 'interval:v', 'interval:v', 'interval:v', 'interval:v']);
+    e.win.emit('timeupdate', false); // forged: ignored
+    await vi.advanceTimersByTimeAsync(1000);
+    e.win.emit('timeupdate', false);
+    expect(s.sent).toHaveLength(5);
+  });
+
+  it('timeupdate never beats while visible (the tick does) or while hidden and not in PiP', async () => {
+    const e = env();
+    const s = sender();
+    startHeartbeat({ send: s.send, heartbeatMs: 10_000, env: e.env });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    e.win.emit('timeupdate'); // visible: the regular tick handles it
+    e.doc.visibilityState = 'hidden';
+    await vi.advanceTimersByTimeAsync(20_000);
+    const before = s.sent.length;
+    e.win.emit('timeupdate'); // hidden, no PiP: not watched, nothing to count
+    expect(s.sent.length).toBe(before);
+    expect(s.reasons()[0]).toBe('start:v');
   });
 
   it('while hidden says so once, then stays quiet; the tick notices visibility without any event', async () => {

@@ -57,6 +57,7 @@ function statusOf(state: UsageState, settings: Settings, flavor: BuildFlavor): S
     dailyUsedMs: state.dailyUsedMs,
     sessionUsedMs: state.session.usedMs,
     counting: !block && hasRecentVisibleTab(state, t, timingFor(flavor).maxGapMs),
+    siteAccessWithheld: false,
     settings: cloneSettings(settings),
     flavor,
     now: t,

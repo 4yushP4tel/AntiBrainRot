@@ -111,13 +111,6 @@ dd {
   outline-offset: 2px;
 }
 
-.note {
-  font-size: 12px;
-  color: var(--muted);
-  margin: 8px 0 0;
-  text-align: center;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .meter-fill {
     transition: none;

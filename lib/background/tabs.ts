@@ -3,6 +3,9 @@
 // single-page app that may never reload by itself, so those tabs would never be counted. Once per browser
 // session of this extension version, the background pings every loaded YouTube tab and reloads the ones
 // that cannot answer. Tabs that answer are left alone; no `tabs` permission is needed.
+// A tab the user is looking at (the selected tab of its window) or listening to (audible) is never
+// reloaded, so an update does not interrupt a video: it is counted again after its next full page load
+// (reload it, or open YouTube in a new tab). This undercounts on purpose rather than cut a video off.
 import { browser } from 'wxt/browser';
 import type { TabPing } from '@/types/messages';
 import { chromeNotifyApi, youTubeTabs, type NotifyApi } from './notify';
@@ -23,13 +26,19 @@ export const chromeReviveApi: ReviveApi = {
 };
 
 /**
- * Reloads every fully loaded, non-discarded YouTube tab whose content script does not answer a ping.
+ * Reloads every fully loaded, non-discarded YouTube tab whose content script does not answer a ping,
+ * unless it is the selected tab of its window or audible (see the top of this file).
  * (A tab still loading gets a fresh content script anyway; a discarded tab loads one when it is used.)
  * Resolves with the ids of the reloaded tabs.
  */
 export async function reviveOrphanedTabs(api: ReviveApi = chromeReviveApi): Promise<number[]> {
   const tabs = (await youTubeTabs(api)).filter(
-    (t): t is { id: number } => typeof t.id === 'number' && t.status === 'complete' && t.discarded !== true,
+    (t): t is { id: number } =>
+      typeof t.id === 'number' &&
+      t.status === 'complete' &&
+      t.discarded !== true &&
+      t.active !== true &&
+      t.audible !== true,
   );
   const results = await Promise.all(
     tabs.map(async ({ id }) => {

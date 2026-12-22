@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusSnapshot } from '@/types/state';
 import { computeStatus } from '@/lib/core/evaluate';
-import { BOUNCE_GUARD_MS, shouldBounce, blockedView, endClock } from '@/lib/shared/blocked-view';
+import { BOUNCE_GUARD_MS, shouldBounce, blockedView, endClock, nextPollMs, POLL_MAX_MS, POLL_MIN_MS, type BlockedView } from '@/lib/shared/blocked-view';
 import { blockReasonLines, humanTimeLeft, REASON_TEXT, warningToast } from '@/lib/shared/status-text';
 import { fresh, M, S, settingsWith, T0 } from './helpers/core';
 
@@ -109,6 +109,23 @@ describe('blocked view', () => {
     const view = blockedView(status(30 * M, 30 * M), T0 + 21 * M);
     expect(view).toMatchObject({ available: false, countdown: '0s' });
     expect(view.available === false && view.msLeft).toBeLessThan(0);
+  });
+});
+
+describe('nextPollMs (blocked page re-check backoff)', () => {
+  const blocked = (msLeft: number): BlockedView => ({ available: false, reasons: [], until: '', countdown: '', msLeft, usedToday: '' });
+  it('waits half the time left, between 5 s and 60 s', () => {
+    expect([POLL_MIN_MS, POLL_MAX_MS]).toEqual([5_000, 60_000]);
+    expect(nextPollMs(blocked(4 * 3_600_000))).toBe(60_000);
+    expect(nextPollMs(blocked(120_000))).toBe(60_000);
+    expect(nextPollMs(blocked(50_000))).toBe(25_000);
+    expect(nextPollMs(blocked(6_000))).toBe(5_000);
+    expect(nextPollMs(blocked(0))).toBe(5_000);
+    expect(nextPollMs(blocked(-1_000))).toBe(5_000);
+  });
+  it('retries after 5 s without a status (or after an error); 60 s while YouTube is available', () => {
+    expect(nextPollMs(null)).toBe(5_000);
+    expect(nextPollMs({ available: true, usedToday: '' })).toBe(60_000);
   });
 });
 

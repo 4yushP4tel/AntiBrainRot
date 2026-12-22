@@ -139,7 +139,9 @@ The options page of a dev or e2e build also has a **Developer** panel with the s
 
 Use this after behaviour changes, with the dev build loaded in your everyday Chrome (`npm run dev:real`, then
 Load unpacked `.output/chrome-mv3-dev` once; see [HOW_TO.md](HOW_TO.md)). Turn off the production AntiBrainRot card
-while testing so only one build counts and blocks.
+while testing so only one build counts and blocks. When you are done, turn the DEV card off again and use the
+production build (`npm run install-local`) for daily use: the dev bridge lets any main-world script on youtube.com
+reset usage (`dev:reset`), so the DEV build is not a real limit.
 
 1. **Load the helper.** Open a YouTube tab, open DevTools (Cmd+Option+I or Ctrl+Shift+I), Console, and paste:
 

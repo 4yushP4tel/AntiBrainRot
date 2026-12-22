@@ -50,3 +50,9 @@ export function usedPercent(usedMs: number, limitMs: number): number {
   if (!Number.isFinite(usedMs) || !Number.isFinite(limitMs) || limitMs <= 0 || usedMs <= 0) return 0;
   return Math.min(100, Math.round((usedMs / limitMs) * 100));
 }
+
+/** Shown in the popup and on the options page (and once as a notification) while site access is withheld. */
+export const ACCESS_WITHHELD_TEXT = 'Site access withheld: YouTube is blocked until AntiBrainRot can read youtube.com again';
+/** How to give the access back (Chrome's puzzle menu or the extension's details page). */
+export const ACCESS_WITHHELD_HINT =
+  'Click the puzzle icon in the toolbar, then AntiBrainRot, and allow it on youtube.com (or set Site access to "On all sites" in chrome://extensions).';

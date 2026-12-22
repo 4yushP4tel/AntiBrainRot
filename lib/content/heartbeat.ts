@@ -10,6 +10,10 @@
 //   capture phase at document_start, so they run before any page listener could stop the event.
 // - One extra beat exactly when the limit is due (`msUntilLimit` from the last reply, reason 'timer'),
 //   so a limit lands on time instead of up to one interval late.
+// - While the page is hidden but watched (Picture-in-Picture), Chrome's intensive timer throttling (after
+//   5 min in the background) runs the tick only about once a minute, so every gap would exceed MAX_GAP and
+//   nothing would count. The playing media's trusted `timeupdate` events (not throttled) then also beat, at
+//   most once per `heartbeatMs`.
 // After an extension reload the old content script's context is invalidated: it stops quietly.
 import type { HeartbeatReason } from '@/types/content';
 import type { HeartbeatRequest, HeartbeatResponse } from '@/types/messages';
@@ -60,6 +64,8 @@ const REASONS: Readonly<Record<(typeof WATCH_EVENTS)[number], HeartbeatReason>> 
 };
 
 export interface HeartbeatEnv {
+  /** Clock for the `timeupdate` rate limit (defaults to `Date.now`). */
+  now?: () => number;
   doc: WatchDoc;
   win: EventTargetLike &
     WatchWin & {
@@ -96,6 +102,9 @@ export function startHeartbeat(options: HeartbeatOptions): Heartbeat {
   let stopped = false;
   /** What the last beat told the background (null before the first beat). */
   let lastSentWatched: boolean | null = null;
+  const clock = options.env?.now ?? Date.now;
+  /** When the last beat was sent (rate limit of the media beats). */
+  let lastBeatAt = Number.NEGATIVE_INFINITY;
 
   const watched = () => isWatched(doc, win);
 
@@ -125,6 +134,7 @@ export function startHeartbeat(options: HeartbeatOptions): Heartbeat {
   async function send(reason: HeartbeatReason, visible: boolean): Promise<void> {
     if (stopped) return;
     lastSentWatched = visible;
+    lastBeatAt = clock();
     try {
       const response = await options.send({ type: 'heartbeat', visible, reason });
       if (!stopped) handle(response, visible);
@@ -154,6 +164,13 @@ export function startHeartbeat(options: HeartbeatOptions): Heartbeat {
     void beat(REASONS[type]);
   };
 
+  /** A playing video in a hidden but watched page (PiP): beat from its progress, at most once per interval. */
+  const onMediaProgress: Listener = (event) => {
+    if (!event.isTrusted || doc.visibilityState === 'visible' || !watched()) return;
+    if (clock() - lastBeatAt < intervalMs) return;
+    void send('interval', true);
+  };
+
   // Document Picture-in-Picture opening (its closing is picked up by the next tick).
   const docPip = win.documentPictureInPicture;
   const onDocPipEnter: Listener = (event) => {
@@ -167,10 +184,13 @@ export function startHeartbeat(options: HeartbeatOptions): Heartbeat {
     tick = undefined;
     clearLimitTimer();
     for (const type of WATCH_EVENTS) win.removeEventListener(type, onEvent, CAPTURE);
+    win.removeEventListener('timeupdate', onMediaProgress, CAPTURE);
     docPip?.removeEventListener?.('enter', onDocPipEnter);
   }
 
   for (const type of WATCH_EVENTS) win.addEventListener(type, onEvent, CAPTURE);
+  // Media events do not bubble, but they do pass `window` in the capture phase.
+  win.addEventListener('timeupdate', onMediaProgress, CAPTURE);
   docPip?.addEventListener?.('enter', onDocPipEnter);
   startTick();
   void beat('start');

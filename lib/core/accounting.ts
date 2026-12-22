@@ -4,7 +4,7 @@
 // Limit checks are written so that a corrupted (NaN) counter BLOCKS: `!(used < limit)`.
 import type { BuildFlavor, Settings } from '@/types/settings';
 import type { SessionState, UsageState } from '@/types/state';
-import { timingFor } from './constants';
+import { CLOCK_JUMP_MS, MIN_DAY_MS, timingFor } from './constants';
 import { dayKey, nextLocalMidnight } from './time';
 import { idleSession } from './usage';
 
@@ -29,44 +29,61 @@ export const remainingOf = (used: number, limit: number): number => (used < limi
 
 const shift = (v: number | null, by: number): number | null => (v === null ? null : v - by);
 
+/** Shifts every stored timestamp (not `lastSeenNow`) by `-by` (back for `by > 0`, forward for `by < 0`). */
+function shiftTimestamps(next: UsageState, by: number): void {
+  next.dayResetsAt -= by;
+  next.lastAccrualAt = shift(next.lastAccrualAt, by);
+  for (const id of Object.keys(next.visibleTabs)) next.visibleTabs[id] = (next.visibleTabs[id] as number) - by;
+  const s = next.session;
+  next.session = {
+    usedMs: s.usedMs,
+    startedAt: shift(s.startedAt, by),
+    lastActiveAt: shift(s.lastActiveAt, by),
+    cooldownStartedAt: shift(s.cooldownStartedAt, by),
+  };
+}
+
 /**
  * Brings the state's clock to `now`. A non-finite `now` is ignored (no time passes). If the clock went
- * backwards by `d`, every stored timestamp (including the `dayResetsAt` guard) is shifted back by `d`,
- * so durations keep being measured at the real rate and setting the clock back neither freezes counting
- * nor resets the day. Forward jumps cannot be told apart from real time passing.
+ * backwards by `d`, every stored timestamp (including the `dayResetsAt` guard) is shifted back by `d` and
+ * `d` is added to `backShiftMs`, so durations keep being measured at the real rate and setting the clock
+ * back neither freezes counting nor resets the day. A forward jump larger than `CLOCK_JUMP_MS` first gives
+ * back up to `backShiftMs` (timestamps shift forward again): "set back, then restored" leaves every cooldown
+ * and the day boundary where they were. Other forward jumps cannot be told apart from real time passing;
+ * one after a set-back (e.g. sleep) fails closed (the shift-forward makes the block last longer).
  */
 export function advanceClock(state: UsageState, now: number): UsageState {
   const next = copyState(state);
   const last = Number.isFinite(state.lastSeenNow) ? state.lastSeenNow : now;
   const t = Number.isFinite(now) ? now : last;
   if (!Number.isFinite(t)) throw new Error('advanceClock: no valid time (now and lastSeenNow are not finite)');
+  const owed = state.backShiftMs ?? 0;
   const back = last - t;
   if (back > 0) {
-    next.dayResetsAt -= back;
-    next.lastAccrualAt = shift(next.lastAccrualAt, back);
-    for (const id of Object.keys(next.visibleTabs)) next.visibleTabs[id] = (next.visibleTabs[id] as number) - back;
-    const s = next.session;
-    next.session = {
-      usedMs: s.usedMs,
-      startedAt: shift(s.startedAt, back),
-      lastActiveAt: shift(s.lastActiveAt, back),
-      cooldownStartedAt: shift(s.cooldownStartedAt, back),
-    };
+    shiftTimestamps(next, back);
+    next.backShiftMs = owed + back;
+  } else if (-back > CLOCK_JUMP_MS && owed > 0) {
+    const restore = Math.min(owed, -back);
+    shiftTimestamps(next, -restore);
+    next.backShiftMs = owed - restore;
   }
+  if (next.backShiftMs === 0) delete next.backShiftMs;
   next.lastSeenNow = t;
   return next;
 }
 
 /**
  * Daily rollover: only once `t >= dayResetsAt` (an absolute time fixed when the day started), then daily
- * usage goes back to 0 and the next boundary is the next local midnight in the CURRENT time zone.
- * Session and cooldown are untouched.
+ * usage goes back to 0 and the next boundary is the next local midnight in the CURRENT time zone, but never
+ * less than `MIN_DAY_MS` after the boundary just passed (a time-zone switch at midnight cannot give a
+ * second budget an hour later). Session and cooldown are untouched.
  */
 export function rolloverDay(state: UsageState, t: number): UsageState {
   const next = copyState(state);
   if (!(t < state.dayResetsAt)) {
     next.dayKey = dayKey(t);
-    next.dayResetsAt = nextLocalMidnight(t);
+    const midnight = nextLocalMidnight(t);
+    next.dayResetsAt = Number.isFinite(state.dayResetsAt) ? Math.max(midnight, state.dayResetsAt + MIN_DAY_MS) : midnight;
     next.dailyUsedMs = 0;
   }
   return next;

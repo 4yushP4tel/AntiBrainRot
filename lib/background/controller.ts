@@ -53,6 +53,17 @@ export interface ControllerDeps {
   enforceBlock(push: BlockPush): Promise<unknown>;
   /** System notification for a warning (only called when `settings.warnings.systemNotification` is on). */
   showNotification(toast: ToastPayload): Promise<unknown>;
+  /**
+   * Whether the extension currently has access to the YouTube host patterns (`permissions.contains`; the
+   * user can withhold it in Chrome's site access menu). Absent = always granted (tests). Failing = withheld.
+   */
+  siteAccess?(): Promise<boolean>;
+  /** Called when site access is found withheld after it was not (the background notifies once). */
+  onAccessWithheld?(): Promise<unknown>;
+  /** Called when site access is back after it was withheld. */
+  onAccessRestored?(): Promise<unknown>;
+  /** Called once per transition from blocked to not blocked (e.g. unmute the tabs the block muted). */
+  onUnblock?(): Promise<unknown>;
   /** Wall clock (tests). */
   wall?: () => number;
   /** Stamp epoch of this worker (tests); random by default. */
@@ -102,7 +113,8 @@ export const MAX_EFFECT_ERRORS = 10;
 export const MAX_WARNING_RECORDS = 10;
 
 /** What makes a status push worth sending (not the counters, which change on every beat; `counting` flips rarely). */
-const statusKey = (s: StatusSnapshot): string => JSON.stringify([s.phase, s.block, s.settings, s.counting]);
+const statusKey = (s: StatusSnapshot): string =>
+  JSON.stringify([s.phase, s.block, s.settings, s.counting, s.siteAccessWithheld]);
 
 export function createController(deps: ControllerDeps): Controller {
   const { store, flavor } = deps;
@@ -116,6 +128,19 @@ export function createController(deps: ControllerDeps): Controller {
    * the block once more, which is harmless (no YouTube tab should be open) and catches tabs that slipped through.
    */
   let lastPhase: Phase | null = null;
+  /** Site access as last checked (null before the first check in this worker's life). */
+  let accessWithheld: boolean | null = null;
+  const withAccess = (status: StatusSnapshot): StatusSnapshot => ({ ...status, siteAccessWithheld: accessWithheld === true });
+
+  async function checkAccess(): Promise<boolean> {
+    if (!deps.siteAccess) return false;
+    try {
+      return !(await deps.siteAccess());
+    } catch (error) {
+      console.error('[abr] site access check failed (treated as withheld)', error);
+      return true;
+    }
+  }
   const epoch = deps.epoch ?? Math.random().toString(36).slice(2);
   let seq = 0;
 
@@ -176,7 +201,12 @@ export function createController(deps: ControllerDeps): Controller {
     // Rules and the alarm first (so an unblock has lifted the rules before the pages hear about it).
     await Promise.all([
       quietly('DNR sync', () =>
-        deps.syncRules({ blocked: status.phase === 'blocked', hideShorts: settings.hide.shorts, blockedUrl: deps.blockedUrl }),
+        deps.syncRules({
+          blocked: status.phase === 'blocked',
+          hideShorts: settings.hide.shorts,
+          blockedUrl: deps.blockedUrl,
+          accessWithheld: status.siteAccessWithheld,
+        }),
       ),
       quietly('wake alarm', () => deps.scheduleWake(toRealTime(result.nextWakeAt, offsetMs, flavor))),
     ]);
@@ -194,7 +224,9 @@ export function createController(deps: ControllerDeps): Controller {
       void quietly('status push (pages)', () => deps.pushToPages({ type: 'status', status, stamp }));
     }
     const enteredBlock = status.phase === 'blocked' && lastPhase !== 'blocked';
+    const leftBlock = status.phase !== 'blocked' && lastPhase === 'blocked';
     lastPhase = status.phase;
+    if (leftBlock && deps.onUnblock) void quietly('unblock', () => deps.onUnblock!());
     if (enteredBlock && status.block) {
       const block = status.block;
       void quietly('block', () => deps.enforceBlock({ type: 'block', block, stamp }));
@@ -246,7 +278,13 @@ export function createController(deps: ControllerDeps): Controller {
       const usage = changes.usage ?? snapshot.usage;
       const offsetMs = changes.devClockOffsetMs ?? snapshot.devClockOffsetMs;
       const t = offsetMs === snapshot.devClockOffsetMs ? snapshot.now : clockNow(offsetMs, flavor, wall);
-      const result: Evaluation = { ...evaluate(usage, settings, flavor, t), stamp: { epoch, seq: ++seq } };
+      const withheld = await checkAccess();
+      const before = accessWithheld;
+      accessWithheld = withheld;
+      if (withheld && before !== true && deps.onAccessWithheld) void quietly('site access notice', () => deps.onAccessWithheld!());
+      if (!withheld && before === true && deps.onAccessRestored) void quietly('site access restored', () => deps.onAccessRestored!());
+      const evaluated = evaluate(usage, settings, flavor, t);
+      const result: Evaluation = { ...evaluated, status: withAccess(evaluated.status), stamp: { epoch, seq: ++seq } };
       return {
         settings: changes.settings,
         usage: result.state,
@@ -279,8 +317,10 @@ export function createController(deps: ControllerDeps): Controller {
 
   async function getStatus(): Promise<StatusSnapshot> {
     const s = await store.read();
-    const status = computeStatus(s.usage, s.settings, flavor, s.now);
-    if (statusKey(status) === lastStatusKey) return status;
+    // Site access is re-checked on every read (cheap): a change Chrome reported no event for is applied too.
+    const accessUnchanged = (await checkAccess()) === accessWithheld;
+    const status = withAccess(computeStatus(s.usage, s.settings, flavor, s.now));
+    if (accessUnchanged && statusKey(status) === lastStatusKey) return status;
     return (await evaluateAndApply('getStatus')).status;
   }
 

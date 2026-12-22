@@ -50,6 +50,12 @@ export interface UsageState {
    */
   lastSeenNow: number;
   warnings: WarningLedger;
+  /**
+   * How far stored timestamps are currently shifted back because the clock was set back (0 normally). A later
+   * forward jump (> `CLOCK_JUMP_MS`) shifts them forward again by up to this much, so "set back, then restored"
+   * does not end a cooldown or the day early. Absent in state stored by older builds (= 0).
+   */
+  backShiftMs?: number;
 }
 
 export type BlockReason = 'daily' | 'cooldown';
@@ -85,6 +91,12 @@ export interface StatusSnapshot {
   sessionUsedMs: number;
   /** Time is being counted right now: not blocked and a YouTube tab beat visibly within MAX_GAP. */
   counting: boolean;
+  /**
+   * The user withheld the extension's access to YouTube (Chrome's site access menu). The extension can then
+   * neither hide, count nor redirect, so YouTube page loads are blocked outright until access returns.
+   * Set by the background (the pure core always reports false).
+   */
+  siteAccessWithheld: boolean;
   settings: Settings;
   flavor: BuildFlavor;
   now: number;

@@ -19,6 +19,10 @@ export interface TabInfo {
   pendingUrl?: string;
   status?: string;
   discarded?: boolean;
+  /** The selected tab of its window. */
+  active?: boolean;
+  /** Playing sound right now. */
+  audible?: boolean;
 }
 
 export interface NotifyApi {
@@ -140,4 +144,17 @@ export function notificationPermissionLevel(): Promise<string> {
       resolve(`unknown: ${error instanceof Error ? error.message : String(error)}`);
     }
   });
+}
+
+/** Id of the one-time "site access withheld" notification. */
+export const ACCESS_NOTIFICATION_ID = 'abr-access';
+
+/** Tells the user once that YouTube is blocked because site access was withheld. */
+export function showAccessNotification(
+  title: string,
+  message: string,
+  api: Pick<NotificationsApi, 'create'> = browser.notifications as unknown as NotificationsApi,
+  iconUrl: string = browser.runtime.getURL('/icon/128.png'),
+): Promise<unknown> {
+  return api.create(ACCESS_NOTIFICATION_ID, { type: 'basic', iconUrl, title, message, priority: 1 });
 }

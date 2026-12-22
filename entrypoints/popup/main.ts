@@ -4,7 +4,7 @@ import { browser } from 'wxt/browser';
 import type { StatusSnapshot } from '@/types/state';
 import { formatDuration } from '@/lib/core/time';
 import { endClock } from '@/lib/shared/blocked-view';
-import { blockReasonLines, usedPercent } from '@/lib/shared/status-text';
+import { ACCESS_WITHHELD_HINT, ACCESS_WITHHELD_TEXT, blockReasonLines, usedPercent } from '@/lib/shared/status-text';
 import { createStampGate, isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
 
 /** Regular re-read of the counters (phase and settings changes also arrive as stamped pushes). */
@@ -15,13 +15,21 @@ const field = (id: string) => document.querySelector<HTMLElement>(`[data-testid=
 function render(status: StatusSnapshot): void {
   const phase = field('phase');
   const block = status.phase === 'blocked' ? status.block : null;
+  const withheld = status.siteAccessWithheld;
   if (phase) {
-    phase.dataset.phase = status.phase;
-    phase.textContent = block
-      ? `Blocked until ${endClock(block.until, status.now)}`
-      : status.counting
-        ? 'Counting now'
-        : 'Not counting: no YouTube tab on screen';
+    phase.dataset.phase = withheld ? 'blocked' : status.phase;
+    phase.textContent = withheld
+      ? 'Blocked: site access withheld'
+      : block
+        ? `Blocked until ${endClock(block.until, status.now)}`
+        : status.counting
+          ? 'Counting now'
+          : 'Not counting: no YouTube tab on screen';
+  }
+  const access = field('access');
+  if (access) {
+    access.hidden = !withheld;
+    access.textContent = withheld ? `${ACCESS_WITHHELD_TEXT}. ${ACCESS_WITHHELD_HINT}` : '';
   }
   const reason = field('reason');
   if (reason) {

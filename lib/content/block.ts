@@ -7,6 +7,9 @@
 // says blocked, which also covers the start of a page and a page restored from the back/forward cache.
 // The page leaves at most once per `LEAVE_RETRY_MS`: if it is still here after that (the navigation was
 // cancelled, e.g. a "Leave site?" prompt answered with Stay), the next blocked answer tries again.
+// While blocked, every `REPAUSE_MS` it silences all media again, including media inside shadow roots (open
+// or closed, via `chrome.dom.openOrClosedShadowRoot`), which a page could use to hide a player. (The
+// background also navigates and mutes a blocked tab that keeps talking to it: lib/background/enforce.ts.)
 
 import { blockedPageUrl } from '@/lib/shared/urls';
 
@@ -14,20 +17,30 @@ type Listener = (event: Event) => void;
 
 /** After this long on a page that should have left, the next `block()` navigates again. */
 export const LEAVE_RETRY_MS = 3_000;
+/** While blocked, media is silenced again this often (a page may start or add players). */
+export const REPAUSE_MS = 1_000;
 
 interface MediaLike {
   muted: boolean;
   pause(): void;
 }
 
+interface QueryRoot {
+  querySelectorAll(selectors: string): Iterable<unknown>;
+}
+
 export interface BlockerEnv {
-  doc: { querySelectorAll(selectors: string): Iterable<unknown> };
+  doc: QueryRoot;
+  /** The shadow root (open or closed) of an element, if any (`chrome.dom.openOrClosedShadowRoot`). */
+  shadowRootOf?: (element: unknown) => QueryRoot | null | undefined;
   win: {
     addEventListener(type: string, listener: Listener, options?: AddEventListenerOptions | boolean): void;
     removeEventListener(type: string, listener: Listener, options?: EventListenerOptions | boolean): void;
     location: { href: string; replace(url: string): void };
     setTimeout(fn: () => void, ms: number): number;
     clearTimeout(id: number | undefined): void;
+    setInterval(fn: () => void, ms: number): number;
+    clearInterval(id: number | undefined): void;
   };
 }
 
@@ -57,8 +70,41 @@ function silence(media: MediaLike): void {
   }
 }
 
+/** `chrome.dom.openOrClosedShadowRoot` where the content script has it. */
+function defaultShadowRootOf(): BlockerEnv['shadowRootOf'] {
+  const dom = (globalThis as { chrome?: { dom?: { openOrClosedShadowRoot?(el: HTMLElement): ShadowRoot | null } } }).chrome?.dom;
+  const open = dom?.openOrClosedShadowRoot;
+  if (typeof open !== 'function') return (el) => (el as Element).shadowRoot;
+  return (el) => {
+    try {
+      return open.call(dom, el as HTMLElement);
+    } catch {
+      return null;
+    }
+  };
+}
+
+/** Every <video>/<audio> under `root`, descending into shadow roots. */
+function allMedia(root: QueryRoot, shadowRootOf: BlockerEnv['shadowRootOf'], depth = 0): unknown[] {
+  const found = [...root.querySelectorAll('video, audio')];
+  if (!shadowRootOf || depth > 32) return found;
+  for (const el of root.querySelectorAll('*')) {
+    const shadow = shadowRootOf(el);
+    if (shadow) found.push(...allMedia(shadow, shadowRootOf, depth + 1));
+  }
+  return found;
+}
+
 export function startBlocker({ blockedUrl, env }: BlockerOptions): Blocker {
-  const { doc, win } = env ?? { doc: document, win: window as unknown as BlockerEnv['win'] };
+  const { doc, win, shadowRootOf } = env ?? {
+    doc: document,
+    win: window as unknown as BlockerEnv['win'],
+    shadowRootOf: defaultShadowRootOf(),
+  };
+  let repause: number | undefined;
+  const silenceAll = () => {
+    for (const el of allMedia(doc, shadowRootOf)) if (isMedia(el)) silence(el);
+  };
   let blocked = false;
   let leaving = false;
   let retryTimer: number | undefined;
@@ -78,11 +124,14 @@ export function startBlocker({ blockedUrl, env }: BlockerOptions): Blocker {
     if (!event.isTrusted || !(event as PageTransitionEvent).persisted) return;
     blocked = false;
     stayed();
+    win.clearInterval(repause);
+    repause = undefined;
   };
 
   function block(): void {
     blocked = true;
-    for (const el of doc.querySelectorAll('video, audio')) if (isMedia(el)) silence(el);
+    silenceAll();
+    if (repause === undefined) repause = win.setInterval(silenceAll, REPAUSE_MS);
     if (leaving) return;
     leaving = true;
     retryTimer = win.setTimeout(stayed, LEAVE_RETRY_MS);
@@ -96,6 +145,7 @@ export function startBlocker({ blockedUrl, env }: BlockerOptions): Blocker {
     block,
     stop() {
       win.clearTimeout(retryTimer);
+      win.clearInterval(repause);
       win.removeEventListener('play', onPlay, CAPTURE);
       win.removeEventListener('pageshow', onPageShow, CAPTURE);
     },

@@ -136,3 +136,89 @@ export async function guardNavigation(tabId: number, url: string | undefined, de
   await deps.tabGone(tabId);
   return done;
 }
+
+/** A blocked tab that keeps talking to the background is navigated (and muted) at most this often. */
+export const EVICT_INTERVAL_MS = 3_000;
+
+export interface EvictApi {
+  updateTab(tabId: number, url: string): Promise<unknown>;
+  setMuted(tabId: number, muted: boolean): Promise<unknown>;
+  /** The tab's current URL (undefined when it is gone or not visible to us). */
+  tabUrl(tabId: number): Promise<string | undefined>;
+  /** Tabs Chrome says this extension muted (survives a worker restart, unlike the in-memory list). */
+  mutedByUs?(): Promise<number[]>;
+}
+
+export const chromeEvictApi: EvictApi = {
+  updateTab: (tabId, url) => browser.tabs.update(tabId, { url }),
+  setMuted: (tabId, muted) => browser.tabs.update(tabId, { muted }),
+  tabUrl: async (tabId) => (await browser.tabs.get(tabId)).url,
+  mutedByUs: async () =>
+    (await browser.tabs.query({}))
+      .filter((t) => t.mutedInfo?.muted === true && t.mutedInfo.extensionId === browser.runtime.id)
+      .map((t) => t.id)
+      .filter((id): id is number => typeof id === 'number'),
+};
+
+export interface TabEvictor {
+  /**
+   * A tab on a blocked domain sent a message while blocked, so it did not leave (a page script cancelled
+   * the content script's navigation, or "Leave site?" was answered with Stay): navigate it to the blocked
+   * page from the background and mute it. Rate-limited per tab (`EVICT_INTERVAL_MS`).
+   */
+  evict(tabId: number, url: string | undefined): Promise<boolean>;
+  /** A tab reached the blocked page (or closed): unmute it if we muted it. */
+  left(tabId: number): Promise<void>;
+  /** The block is over: unmute every tab we muted (only those, and only if still on YouTube or our page). */
+  unblocked(): Promise<void>;
+  /** Tabs currently muted by us (diagnostics/tests). */
+  readonly muted: readonly number[];
+}
+
+export function createTabEvictor(
+  blockedUrl: string,
+  api: EvictApi = chromeEvictApi,
+  clock: () => number = Date.now,
+): TabEvictor {
+  const lastEvict = new Map<number, number>();
+  const muted = new Set<number>();
+
+  async function unmute(tabId: number): Promise<void> {
+    if (!muted.delete(tabId)) return;
+    await api.setMuted(tabId, false).catch(() => undefined);
+  }
+
+  return {
+    async evict(tabId, url) {
+      if (!isBlockableUrl(url)) return false;
+      const now = clock();
+      if (now - (lastEvict.get(tabId) ?? Number.NEGATIVE_INFINITY) < EVICT_INTERVAL_MS) return false;
+      lastEvict.set(tabId, now);
+      try {
+        await api.setMuted(tabId, true);
+        muted.add(tabId);
+      } catch {
+        // closed meanwhile
+      }
+      return redirect(api, tabId, blockedUrl, url);
+    },
+    async left(tabId) {
+      lastEvict.delete(tabId);
+      await unmute(tabId);
+    },
+    async unblocked() {
+      lastEvict.clear();
+      // Also tabs muted by an earlier worker (the in-memory list is lost when the worker restarts).
+      for (const id of (await api.mutedByUs?.().catch(() => [])) ?? []) muted.add(id);
+      for (const tabId of [...muted]) {
+        const url = await api.tabUrl(tabId).catch(() => undefined);
+        if (url === undefined) muted.delete(tabId);
+        else if (isBlockableUrl(url) || url.startsWith(blockedUrl)) await unmute(tabId);
+        else muted.delete(tabId); // somewhere else now: leave its mute state to the user
+      }
+    },
+    get muted() {
+      return [...muted];
+    },
+  };
+}

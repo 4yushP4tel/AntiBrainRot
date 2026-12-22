@@ -49,9 +49,25 @@ function redirect(url: string): string | null {
 }
 
 describe('buildRules', () => {
+  it('site access withheld: only the plain block rule (no host access needed), whatever else is set', () => {
+    const access: DnrRule = {
+      id: 4,
+      priority: 3,
+      action: { type: 'block' },
+      condition: { requestDomains: DOMAINS, excludedRequestDomains: ['accounts.youtube.com'], resourceTypes: ['main_frame'] },
+    };
+    for (const blocked of [true, false]) {
+      for (const hideShorts of [true, false]) {
+        expect(buildRules({ blocked, hideShorts, blockedUrl: BLOCKED, accessWithheld: true })).toEqual([access]);
+      }
+    }
+    expect(RULE_IDS.accessWithheld).toBe(4);
+    expect(buildRules({ blocked: false, hideShorts: true, blockedUrl: BLOCKED, accessWithheld: false })).toEqual([SHORTS_RULE]);
+  });
+
   it('installs only the Shorts redirect (id 3) when Shorts are hidden and nothing is blocked', () => {
     expect(buildRules({ blocked: false, hideShorts: true, blockedUrl: BLOCKED })).toEqual([SHORTS_RULE]);
-    expect(RULE_IDS).toEqual({ blockMainFrame: 1, shortsRedirect: 3 });
+    expect(RULE_IDS).toEqual({ blockMainFrame: 1, shortsRedirect: 3, accessWithheld: 4 });
   });
 
   it('installs nothing when Shorts are allowed', () => {

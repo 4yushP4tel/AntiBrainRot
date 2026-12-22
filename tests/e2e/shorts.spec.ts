@@ -44,6 +44,8 @@ test('with Shorts allowed nothing is redirected; switching hiding back on redire
   serviceWorker,
 }) => {
   const server = await serveYouTube(context);
+  // Wait for the first evaluation's rules first: on a fresh profile "no rules yet" also looks like [].
+  await expect.poll(() => dynamicRules(serviceWorker)).toEqual([SHORTS_RULE]);
   await setHideSettings(serviceWorker, { shorts: false });
   await expect.poll(() => dynamicRules(serviceWorker)).toEqual([]);
 

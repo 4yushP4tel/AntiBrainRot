@@ -7,13 +7,15 @@ export type DnrRule = Browser.declarativeNetRequest.Rule;
 export type DnrUpdate = Browser.declarativeNetRequest.UpdateRuleOptions;
 
 /**
- * Rule ids: 1 exists only while a limit is active; 3 only while not blocked and Shorts are hidden. Id 2
- * (an old embed-blocking rule) is retired: embeds on other sites are never blocked, and `syncRules`
- * removes a rule 2 left in an existing profile like any other id it does not want.
+ * Rule ids: 1 exists only while a limit is active; 3 only while not blocked and Shorts are hidden; 4 only
+ * while the user has withheld site access (then it is the only rule). Id 2 (an old embed-blocking rule) is
+ * retired: embeds on other sites are never blocked, and `syncRules` removes a rule 2 left in an existing
+ * profile like any other id it does not want.
  */
 export const RULE_IDS = Object.freeze({
   blockMainFrame: 1,
   shortsRedirect: 3,
+  accessWithheld: 4,
 });
 
 export interface RuleInputs {
@@ -23,6 +25,8 @@ export interface RuleInputs {
   blockedUrl: string;
   /** `settings.hide.shorts`. */
   hideShorts: boolean;
+  /** Site access to YouTube is withheld (see `accessWithheldRule`). */
+  accessWithheld?: boolean;
 }
 
 /** `/shorts/<id>` page loads on www/m.youtube.com → `/watch?v=<id>`. RE2 syntax (DNR). */
@@ -66,8 +70,25 @@ function blockMainFrameRule(blockedUrl: string): DnrRule {
   };
 }
 
+/**
+ * Fail closed when the user withholds site access (puzzle menu: "When you click the extension", or a site
+ * list without YouTube): redirects (rule 1, Shorts) and the content script need host access, a plain BLOCK
+ * rule does not. Every top-level page load on the three YouTube domains (accounts.youtube.com excepted:
+ * Google sign-in) is blocked until access returns. Priority 3, above everything else.
+ */
+function accessWithheldRule(): DnrRule {
+  return {
+    id: RULE_IDS.accessWithheld,
+    priority: 3,
+    action: { type: 'block' },
+    condition: { requestDomains: [...BLOCKED_DOMAINS], excludedRequestDomains: [...EXEMPT_HOSTS], resourceTypes: ['main_frame'] },
+  };
+}
+
 /** The dynamic rules that should be installed for the given state, sorted by id. */
-export function buildRules({ blocked, hideShorts, blockedUrl }: RuleInputs): DnrRule[] {
+export function buildRules({ blocked, hideShorts, blockedUrl, accessWithheld = false }: RuleInputs): DnrRule[] {
+  // Without site access no redirect works: the block rule alone.
+  if (accessWithheld) return [accessWithheldRule()];
   const rules: DnrRule[] = [];
   // Only top-level page loads: YouTube embedded in other sites (sub_frame) is never blocked or counted.
   if (blocked) rules.push(blockMainFrameRule(blockedUrl));

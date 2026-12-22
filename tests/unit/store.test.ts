@@ -8,7 +8,7 @@ import {
   USAGE_STORAGE_KEY,
 } from '@/lib/background/store';
 import { defaultSettings, SETTINGS_STORAGE_KEY } from '@/lib/core/settings';
-import { initialUsageState } from '@/lib/core/usage';
+import { CORRUPT_COUNTER_MS, initialUsageState } from '@/lib/core/usage';
 import { M, S, T0 } from './helpers/core';
 
 const wall = () => T0;
@@ -37,8 +37,9 @@ describe('createStore: load + sanitize', () => {
     const s = await createStore({ flavor: 'production', wall }).read();
     expect(s.settingsValid).toBe(false);
     expect(s.settings).toEqual(defaultSettings());
-    expect(s.usage.dailyUsedMs).toBe(0);
-    expect(s.usage.session.usedMs).toBe(0);
+    // Unreadable counters fail closed: today's budget counts as used up, the session as at its cap.
+    expect(s.usage.dailyUsedMs).toBe(CORRUPT_COUNTER_MS);
+    expect(s.usage.session.usedMs).toBe(CORRUPT_COUNTER_MS);
     expect(s.usage).not.toHaveProperty('extra');
   });
 

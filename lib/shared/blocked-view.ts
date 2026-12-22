@@ -48,6 +48,23 @@ export function blockedView(status: StatusSnapshot, now: number): BlockedView {
   };
 }
 
+/** Shortest and longest wait between the blocked page's status re-checks. */
+export const POLL_MIN_MS = 5_000;
+export const POLL_MAX_MS = 60_000;
+
+/**
+ * How long the blocked page waits before its next `getStatus` (pushes normally arrive first; this only
+ * covers a missed push): half the time left, between `POLL_MIN_MS` and `POLL_MAX_MS`. The end of the
+ * countdown is not left to this: the page asks again the moment it reaches zero. Without a status yet (or
+ * after an error) it retries after `POLL_MIN_MS`; while YouTube is available it re-checks every
+ * `POLL_MAX_MS`.
+ */
+export function nextPollMs(view: BlockedView | null): number {
+  if (!view) return POLL_MIN_MS;
+  if (view.available) return POLL_MAX_MS;
+  return Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, view.msLeft / 2));
+}
+
 /** The blocked page sends a tab back at most once in this window (guards against a redirect loop). */
 export const BOUNCE_GUARD_MS = 10_000;
 

@@ -103,7 +103,7 @@ describe('controller: effects', () => {
   it('syncs DNR with the real blocked flag and schedules the wake alarm', async () => {
     const { controller, deps } = setup();
     await controller.getStatus();
-    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: false, hideShorts: true, blockedUrl: 'chrome-extension://x/blocked.html' });
+    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: false, hideShorts: true, blockedUrl: 'chrome-extension://x/blocked.html', accessWithheld: false });
     expect(deps.scheduleWake).toHaveBeenLastCalledWith(new Date(2027, 0, 11).getTime()); // next local midnight
 
     const settings = defaultSettings();
@@ -113,7 +113,7 @@ describe('controller: effects', () => {
     await fakeBrowser.storage.local.set({ [SETTINGS_STORAGE_KEY]: settings, [USAGE_STORAGE_KEY]: { ...state, dailyUsedMs: M } });
     const blocked = await controller.getStatus();
     expect(blocked.phase).toBe('blocked');
-    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: true, hideShorts: false, blockedUrl: 'chrome-extension://x/blocked.html' });
+    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: true, hideShorts: false, blockedUrl: 'chrome-extension://x/blocked.html', accessWithheld: false });
   });
 
   it('pushes status/config only when they change, not on every beat', async () => {
@@ -271,6 +271,19 @@ describe('controller: effects', () => {
     expect(deps.enforceBlock).toHaveBeenCalledTimes(2);
   });
 
+  it('calls onUnblock once per transition from blocked to not blocked', async () => {
+    const { deps, store } = setup();
+    const onUnblock = vi.fn(async () => undefined);
+    const controller = createController({ ...deps, store, onUnblock });
+    await controller.saveSettings({ limits: { dailyLimitMs: M } });
+    await watchFor(controller, 4);
+    await controller.evaluateAndApply('alarm');
+    expect(onUnblock).not.toHaveBeenCalled();
+    await controller.saveSettings({ limits: { dailyLimitMs: 2 * M } });
+    await controller.evaluateAndApply('alarm');
+    expect(onUnblock).toHaveBeenCalledTimes(1);
+  });
+
   it('a tab whose heartbeat is answered "blocked" is forgotten at once (it leaves for the blocked page)', async () => {
     const { controller, store } = setup();
     await controller.saveSettings({ limits: { dailyLimitMs: M } });
@@ -422,10 +435,10 @@ describe('controller: stamps and the read-only status', () => {
       clock += 15 * S;
       await controller.heartbeat(1, true, 'interval');
     }
-    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: true, hideShorts: true, blockedUrl: 'chrome-extension://x/blocked.html' });
+    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: true, hideShorts: true, blockedUrl: 'chrome-extension://x/blocked.html', accessWithheld: false });
     clock += M; // cooldown over, but no alarm ran
     expect((await controller.getStatus()).phase).toBe('ok');
-    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: false, hideShorts: true, blockedUrl: 'chrome-extension://x/blocked.html' });
+    expect(deps.syncRules).toHaveBeenLastCalledWith({ blocked: false, hideShorts: true, blockedUrl: 'chrome-extension://x/blocked.html', accessWithheld: false });
   });
 });
 
@@ -463,5 +476,38 @@ describe('controller: settings', () => {
       devBridge: true,
       blockedUrl: 'chrome-extension://x/blocked.html',
     });
+  });
+});
+
+describe('controller: site access', () => {
+  it('withheld: status says so, DNR gets the access rule input, the user is told once; granted again: all lifted', async () => {
+    const { deps, store } = setup();
+    let granted = false;
+    const onAccessWithheld = vi.fn(async () => undefined);
+    const onAccessRestored = vi.fn(async () => undefined);
+    const controller = createController({ ...deps, store, siteAccess: async () => granted, onAccessWithheld, onAccessRestored });
+    const first = await controller.evaluateAndApply('worker-start');
+    expect(first.status.siteAccessWithheld).toBe(true);
+    expect(deps.syncRules).toHaveBeenLastCalledWith(expect.objectContaining({ accessWithheld: true }));
+    expect((await controller.getStatus()).siteAccessWithheld).toBe(true);
+    await controller.evaluateAndApply('alarm');
+    expect(onAccessWithheld).toHaveBeenCalledTimes(1);
+    expect(deps.pushToPages).toHaveBeenCalledWith(expect.objectContaining({ type: 'status', status: expect.objectContaining({ siteAccessWithheld: true }) }));
+
+    granted = true;
+    const back = await controller.evaluateAndApply('permissions-added');
+    expect(back.status.siteAccessWithheld).toBe(false);
+    expect(deps.syncRules).toHaveBeenLastCalledWith(expect.objectContaining({ accessWithheld: false }));
+    expect(onAccessRestored).toHaveBeenCalledTimes(1);
+    expect(deps.pushToPages).toHaveBeenLastCalledWith(expect.objectContaining({ status: expect.objectContaining({ siteAccessWithheld: false }) }));
+  });
+
+  it('a failing access check fails closed (withheld); no siteAccess dep means granted', async () => {
+    const { deps, store, controller: plain } = setup();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const controller = createController({ ...deps, store, siteAccess: async () => Promise.reject(new Error('boom')) });
+    expect((await controller.evaluateAndApply('x')).status.siteAccessWithheld).toBe(true);
+    expect((await plain.evaluateAndApply('x')).status.siteAccessWithheld).toBe(false);
+    vi.restoreAllMocks();
   });
 });

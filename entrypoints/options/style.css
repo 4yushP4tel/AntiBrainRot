@@ -471,6 +471,15 @@ input[role='switch']:checked::before {
   color: var(--danger);
 }
 
+.access-warning {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-weight: 600;
+}
+
 @media (max-width: 520px) {
   .page-header {
     padding-top: 20px;

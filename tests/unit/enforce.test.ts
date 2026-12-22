@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   blockOpenTabs,
+  createTabEvictor,
+  EVICT_INTERVAL_MS,
   guardNavigation,
   isBlockAck,
   redirectRemainingTabs,
   type BlockPush,
   type EnforceApi,
+  type EvictApi,
 } from '@/lib/background/enforce';
 import { SEND_TIMEOUT_MS, type TabInfo } from '@/lib/background/notify';
 
@@ -194,5 +197,94 @@ describe('guardNavigation', () => {
     d.updateTab.mockRejectedValueOnce(new Error('No tab'));
     expect(await guardNavigation(9, 'https://youtu.be/a', d)).toBe(false);
     expect(d.tabGone).toHaveBeenCalledWith(9);
+  });
+});
+
+describe('createTabEvictor (a blocked tab that keeps talking to the background)', () => {
+  function evictApi(urls: Record<number, string | undefined> = {}) {
+    const calls: string[] = [];
+    const api: EvictApi = {
+      updateTab: vi.fn(async (id: number, url: string) => void calls.push(`go ${id} ${url}`)),
+      setMuted: vi.fn(async (id: number, muted: boolean) => void calls.push(`${muted ? 'mute' : 'unmute'} ${id}`)),
+      tabUrl: vi.fn(async (id: number) => {
+        if (!(id in urls)) throw new Error('No tab');
+        return urls[id];
+      }),
+    };
+    return { api, calls };
+  }
+  const WATCH = 'https://www.youtube.com/watch?v=a';
+
+  it('mutes and navigates the tab, at most once per EVICT_INTERVAL_MS per tab', async () => {
+    let t = 1_000;
+    const { api, calls } = evictApi();
+    const evictor = createTabEvictor(BLOCKED, api, () => t);
+    expect(await evictor.evict(7, WATCH)).toBe(true);
+    expect(calls).toEqual([`mute 7`, `go 7 ${BLOCKED}?from=${encodeURIComponent(WATCH)}`]);
+    t += EVICT_INTERVAL_MS - 1;
+    expect(await evictor.evict(7, WATCH)).toBe(false); // rate-limited
+    expect(await evictor.evict(8, WATCH)).toBe(true); // other tabs are independent
+    t += 1;
+    expect(await evictor.evict(7, WATCH)).toBe(true);
+    expect(evictor.muted).toEqual([7, 8]);
+    expect(EVICT_INTERVAL_MS).toBe(3_000);
+  });
+
+  it('never touches a tab that is not on a blocked domain (or whose url is hidden)', async () => {
+    const { api, calls } = evictApi();
+    const evictor = createTabEvictor(BLOCKED, api);
+    expect(await evictor.evict(1, 'https://example.com/')).toBe(false);
+    expect(await evictor.evict(2, undefined)).toBe(false);
+    expect(await evictor.evict(3, 'https://accounts.youtube.com/')).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it('a tab closed meanwhile is not remembered as muted and is not an error', async () => {
+    const { api } = evictApi();
+    api.setMuted = vi.fn(async () => {
+      throw new Error('No tab');
+    });
+    api.updateTab = vi.fn(async () => {
+      throw new Error('No tab');
+    });
+    const evictor = createTabEvictor(BLOCKED, api);
+    expect(await evictor.evict(5, WATCH)).toBe(false);
+    expect(evictor.muted).toEqual([]);
+  });
+
+  it('on unblock unmutes only the tabs it muted that are still on YouTube or the blocked page', async () => {
+    let t = 0;
+    const { api, calls } = evictApi({
+      1: WATCH,
+      2: `${BLOCKED}?from=x`,
+      3: 'https://example.com/', // moved on: its mute state is the user's now
+      // 4: closed
+    });
+    const evictor = createTabEvictor(BLOCKED, api, () => (t += EVICT_INTERVAL_MS));
+    for (const id of [1, 2, 3, 4]) await evictor.evict(id, WATCH);
+    calls.length = 0;
+    await evictor.unblocked();
+    expect(calls).toEqual(['unmute 1', 'unmute 2']);
+    expect(evictor.muted).toEqual([]);
+  });
+
+  it('on unblock also unmutes tabs an earlier worker muted (Chrome remembers who muted a tab)', async () => {
+    const { api, calls } = evictApi({ 11: WATCH, 12: 'https://example.com/' });
+    api.mutedByUs = vi.fn(async () => [11, 12]);
+    const evictor = createTabEvictor(BLOCKED, api);
+    await evictor.unblocked();
+    expect(calls).toEqual(['unmute 11']);
+    api.mutedByUs = vi.fn(async () => Promise.reject(new Error('query failed')));
+    await expect(evictor.unblocked()).resolves.toBeUndefined();
+  });
+
+  it('left() unmutes a tab that reached the blocked page and resets its rate limit', async () => {
+    const { api, calls } = evictApi();
+    const evictor = createTabEvictor(BLOCKED, api, () => 0);
+    await evictor.evict(9, WATCH);
+    await evictor.left(9);
+    await evictor.left(9); // not muted any more: nothing to do
+    expect(calls.filter((c) => c.startsWith('unmute'))).toEqual(['unmute 9']);
+    expect(await evictor.evict(9, WATCH)).toBe(true); // the rate limit was reset
   });
 });

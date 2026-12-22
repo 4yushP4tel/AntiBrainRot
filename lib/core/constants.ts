@@ -36,6 +36,19 @@ export const LIMIT_STEP_MS: Readonly<Record<BuildFlavor, number>> = Object.freez
 
 /** Largest daily budget, session cap or cooldown. */
 export const MAX_LIMIT_MS = DAY_MS;
+
+/**
+ * Shortest day between two daily resets. A new boundary is never set closer than this to the previous one,
+ * so switching the OS time zone at the reset cannot give a second budget an hour later (DST days are
+ * at least 23 h, so real days are never shortened).
+ */
+export const MIN_DAY_MS = 20 * 60 * MINUTE_MS;
+
+/**
+ * A forward clock step larger than this (the production MAX_GAP: no heartbeat interval in any flavour
+ * reaches it) may give back an earlier clock-set-back (`UsageState.backShiftMs`).
+ */
+export const CLOCK_JUMP_MS = 20 * SECOND_MS;
 /** Most warning thresholds allowed. */
 export const MAX_WARNING_THRESHOLDS = 5;
 

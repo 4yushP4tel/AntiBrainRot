@@ -94,7 +94,12 @@ afterwards: no dev server, no terminal.
 3. Open (or refresh) a YouTube tab. Thumbnails, Shorts, the home feed and related videos are hidden and your time is
    counted.
 4. If the **AntiBrainRot (DEV)** card is also loaded (from way B), turn it off. Only one build should run at a time,
-   otherwise both count and block.
+   otherwise both count and block. Keep it off whenever you are not developing: the DEV build has a test bridge that
+   lets any script on youtube.com reset your usage, so it is not a real limit. Use this production install for daily
+   use.
+5. Keep **Site access** on "On all sites" or "On specific sites" with the three YouTube sites (`chrome://extensions` >
+   AntiBrainRot > **Details**). If you withhold it, AntiBrainRot cannot see YouTube and blocks it outright until access
+   is back; the popup and the settings page say "Site access withheld".
 
 **After pulling new changes:**
 
@@ -138,7 +143,8 @@ Use this when you are changing code and want to see it in the Chrome you normall
    **Cmd+Shift+G** and paste the absolute path (for example `/Users/you/code/AntiBrainRot/.output/chrome-mv3-dev`), or
    press **Cmd+Shift+.** (period) to show hidden files.
 3. Edit code. WXT rebuilds and reloads the extension automatically. Refresh YouTube tabs to pick up content-script changes if they do not update on their own.
-4. Stop with **Ctrl+C**.
+4. Stop with **Ctrl+C**, then turn the **AntiBrainRot (DEV)** card off and the production card back on. The DEV build's
+   test bridge lets any script on youtube.com reset usage, so it is only for development.
 
 Caveats:
 

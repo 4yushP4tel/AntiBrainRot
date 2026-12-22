@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { PING, reviveOrphanedTabs, reviveOrphanedTabsOnce, TABS_CHECKED_KEY, type ReviveApi } from '@/lib/background/tabs';
 
-function api(tabs: { id?: number; status?: string; discarded?: boolean }[], live: number[]) {
+function api(tabs: { id?: number; status?: string; discarded?: boolean; active?: boolean; audible?: boolean }[], live: number[]) {
   return {
     queryTabs: vi.fn(async () => tabs),
     sendToTab: vi.fn(async (id: number) => {
@@ -38,6 +38,19 @@ describe('reviveOrphanedTabs', () => {
       [99, PING],
     ]);
     expect(a.reloadTab.mock.calls.map((c) => c[0])).toEqual([2, 99]);
+  });
+
+  it('never reloads the tab the user is looking at (active in its window) or listening to (audible)', async () => {
+    const a = api(
+      [
+        { id: 1, status: 'complete', active: true },
+        { id: 2, status: 'complete', audible: true },
+        { id: 3, status: 'complete', active: false, audible: false },
+      ],
+      [],
+    );
+    expect(await reviveOrphanedTabs(a)).toEqual([3]);
+    expect(a.sendToTab.mock.calls.map((c) => c[0])).toEqual([3]);
   });
 
   it('runs once per extension session (flag in storage.session)', async () => {

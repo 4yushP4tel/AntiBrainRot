@@ -30,7 +30,7 @@ import {
   type SettingsForm,
   type TimeUnit,
 } from '@/lib/shared/settings-form';
-import { usedPercent } from '@/lib/shared/status-text';
+import { ACCESS_WITHHELD_HINT, ACCESS_WITHHELD_TEXT, usedPercent } from '@/lib/shared/status-text';
 
 const FLAVOR = parseFlavor(import.meta.env.MODE);
 const POLL_MS = 5_000;
@@ -185,8 +185,12 @@ function renderToday(status: StatusSnapshot): void {
   const view = blockedView(status, status.now);
   const { limits } = status.settings;
   const badge = byTestId('today-badge');
-  badge.dataset.phase = status.phase;
-  badge.textContent = view.available ? 'Available' : 'Blocked';
+  const withheld = status.siteAccessWithheld;
+  badge.dataset.phase = withheld ? 'blocked' : status.phase;
+  badge.textContent = view.available && !withheld ? 'Available' : 'Blocked';
+  const access = byTestId('today-access');
+  access.hidden = !withheld;
+  access.textContent = withheld ? `${ACCESS_WITHHELD_TEXT}. ${ACCESS_WITHHELD_HINT}` : '';
   byTestId('today-phase').textContent = view.available
     ? 'YouTube is available. Time counts while a YouTube tab is visible.'
     : `YouTube is blocked until ${view.until} (${view.countdown} left).`;

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LEAVE_RETRY_MS, startBlocker, type BlockerEnv } from '@/lib/content/block';
+import { LEAVE_RETRY_MS, REPAUSE_MS, startBlocker, type BlockerEnv } from '@/lib/content/block';
 import { createToaster, HOST_STYLE, isToastPayload, TOAST_HOST_ATTR, TOAST_MS, type ToastEnv } from '@/lib/content/toast';
 
 // ---- Minimal fake DOM (the unit tests run in Node) ----
@@ -187,6 +187,8 @@ function blockerEnv(media: unknown[], href = 'https://www.youtube.com/watch?v=a&
   listeners.clear();
   const replace = vi.fn();
   const timers = fakeTimers();
+  const intervals = new Map<number, () => void>();
+  let nextInterval = 1;
   const env: BlockerEnv = {
     doc: { querySelectorAll: () => media },
     win: {
@@ -198,9 +200,14 @@ function blockerEnv(media: unknown[], href = 'https://www.youtube.com/watch?v=a&
       location: { href, replace },
       setTimeout: timers.setTimeout,
       clearTimeout: timers.clearTimeout,
+      setInterval: (fn: () => void) => {
+        intervals.set(nextInterval, fn);
+        return nextInterval++;
+      },
+      clearInterval: (id: number | undefined) => void intervals.delete(id as number),
     },
   };
-  return { env, replace, timers };
+  return { env, replace, timers, intervals, tick: () => [...intervals.values()].forEach((fn) => fn()) };
 }
 
 const BLOCKED = 'chrome-extension://abc/blocked.html';
@@ -262,6 +269,30 @@ describe('blocker', () => {
     expect(replace).toHaveBeenCalledTimes(2);
     blocker.stop();
     expect(timers.pending.size).toBe(0);
+  });
+
+  it('silences media inside (closed) shadow roots, and re-pauses everything every REPAUSE_MS while blocked', () => {
+    const light = fakeMedia();
+    const hidden = fakeMedia();
+    const host = { host: true };
+    const shadow = { querySelectorAll: (sel: string) => (sel === 'video, audio' ? [hidden] : []) };
+    const { env, intervals, tick } = blockerEnv([]);
+    env.doc = { querySelectorAll: (sel: string) => (sel === 'video, audio' ? [light] : [host, light]) };
+    env.shadowRootOf = (el) => (el === host ? shadow : null);
+    const blocker = startBlocker({ blockedUrl: BLOCKED, env });
+    blocker.block();
+    expect([light.paused, hidden.paused, hidden.muted]).toEqual([true, true, true]);
+    expect(intervals.size).toBe(1);
+    expect(REPAUSE_MS).toBe(1_000);
+    // The page resumes the hidden player without a trusted play event reaching us: the next pass stops it.
+    hidden.paused = false;
+    hidden.muted = false;
+    tick();
+    expect([hidden.paused, hidden.muted]).toEqual([true, true]);
+    blocker.block(); // no second interval
+    expect(intervals.size).toBe(1);
+    blocker.stop();
+    expect(intervals.size).toBe(0);
   });
 
   it('a broken media element does not stop the block; stop() removes the listeners', () => {

@@ -13,6 +13,7 @@ import {
   rolloverDay,
 } from '@/lib/core/accounting';
 import { computeStatus, evaluate } from '@/lib/core/evaluate';
+import { MIN_DAY_MS, CLOCK_JUMP_MS } from '@/lib/core/constants';
 import { deepFreeze, fresh, M, S, settingsWith, T0, watch } from './helpers/core';
 
 const DEF = settingsWith();
@@ -301,6 +302,51 @@ describe('clock changes', () => {
     expect(hb(hb(s, Number.NaN), T0 + 30 * S).dailyUsedMs).toBe(30 * S);
   });
 
+  it('set back, then restored (network time): the cooldown and the day boundary are exactly where they were', () => {
+    const cfg = settingsWith({ dailyLimitMs: 120 * M, sessionLimitMs: 30 * M, cooldownMs: 60 * M });
+    const s = deepFreeze(watch(fresh(), cfg, T0, 30 * M)); // session cap reached: 60 min cooldown
+    const t = s.lastSeenNow;
+    const end = computeStatus(s, cfg, 'production', t).block?.cooldownEndsAt as number;
+    expect(end).toBeGreaterThan(t);
+    const back = deepFreeze(normalizeState(s, t - 59 * M, cfg)); // e.g. the popup is opened while the clock is back
+    expect(back.backShiftMs).toBe(59 * M);
+    const restored = deepFreeze(normalizeState(back, t + 5 * S, cfg)); // automatic time restores the clock
+    expect(restored.backShiftMs).toBeUndefined();
+    expect(restored.session.cooldownStartedAt).toBe(s.session.cooldownStartedAt);
+    expect(restored.dayResetsAt).toBe(s.dayResetsAt);
+    expect(computeStatus(restored, cfg, 'production', t + 2 * M).phase).toBe('blocked');
+    expect(computeStatus(restored, cfg, 'production', end - 1).phase).toBe('blocked');
+    expect(computeStatus(restored, cfg, 'production', end).phase).toBe('ok');
+  });
+
+  it('a set-back is given back only by jumps larger than CLOCK_JUMP_MS; small steps (beats) keep counting', () => {
+    let s = replay([[1, 0], [1, 15], [1, 30]]);
+    s = hb(s, T0 + 30 * S - 10 * M);
+    expect(s.backShiftMs).toBe(10 * M);
+    for (let i = 1; i <= 8; i++) s = hb(s, T0 + 30 * S - 10 * M + i * 15 * S); // beats while the clock is back
+    expect(s.backShiftMs).toBe(10 * M);
+    expect(s.dailyUsedMs).toBe(30 * S + 2 * M);
+    expect(CLOCK_JUMP_MS).toBe(20 * S);
+    // A partial restore gives back only what it covers.
+    const n = deepFreeze(normalizeState(s, s.lastSeenNow + 4 * M, DEF));
+    expect(n.backShiftMs).toBe(6 * M);
+  });
+
+  it('sleep after a set-back fails closed: the cooldown ends later, never earlier', () => {
+    const cfg = settingsWith({ sessionLimitMs: M, cooldownMs: 30 * M });
+    const s = deepFreeze(watch(fresh(), cfg, T0, 60 * S));
+    const t = s.lastSeenNow;
+    const end = computeStatus(s, cfg, 'production', t).block?.cooldownEndsAt as number;
+    const back = deepFreeze(normalizeState(s, t - 10 * M, cfg)); // clock set back 10 min and left there
+    // The laptop sleeps 25 real minutes (clock still 10 min behind): the jump gives the set-back back.
+    const woke = t - 10 * M + 25 * M;
+    const st = computeStatus(back, cfg, 'production', woke);
+    expect(st.phase).toBe('blocked');
+    // Real elapsed time is 25 min (5 min left), the shown end is 10 min later than real: fails closed.
+    expect(st.block?.cooldownEndsAt).toBe(end);
+    expect((st.block?.cooldownEndsAt as number) - woke).toBe(15 * M);
+  });
+
   it('advanceClock recovers from a non-finite lastSeenNow and throws when no valid time exists', () => {
     const broken = deepFreeze({ ...fresh(), lastSeenNow: Number.NaN });
     expect(advanceClock(broken, T0 + S).lastSeenNow).toBe(T0 + S);
@@ -338,7 +384,9 @@ describe('time-zone changes (H1)', () => {
     const after = evaluate(s, noCap, 'production', reset);
     expect(after.status.phase).toBe('ok');
     expect(after.state.dayKey).toBe('2027-01-11'); // 07:00 in Los Angeles
-    expect(after.state.dayResetsAt).toBe(Date.UTC(2027, 0, 12, 8)); // Los Angeles midnight
+    // Los Angeles midnight (08:00 UTC) would be only 17 h after the Tokyo boundary: the new day lasts at least
+    // MIN_DAY_MS (20 h), so the next reset is 03:00 Los Angeles time (fails closed for travellers).
+    expect(after.state.dayResetsAt).toBe(Date.UTC(2027, 0, 11, 15) + MIN_DAY_MS);
   });
 
   it('eastward (New York → Tokyo): no reset at the Tokyo date change', () => {
@@ -350,6 +398,53 @@ describe('time-zone changes (H1)', () => {
     process.env.TZ = 'America/New_York';
     expect(computeStatus(s, noCap, 'production', t0 + 2 * M).phase).toBe('blocked');
     expect(computeStatus(s, noCap, 'production', Date.UTC(2027, 0, 11, 5)).phase).toBe('ok');
+  });
+});
+
+describe('time-zone switch at the daily reset (M1)', () => {
+  afterEach(() => {
+    process.env.TZ = 'America/New_York';
+  });
+  const cfg = settingsWith({ dailyLimitMs: 60 * M, sessionLimitMs: 30 * M, cooldownMs: 30 * M });
+
+  it('Berlin → London just before midnight: the next day still lasts at least MIN_DAY_MS (no second budget an hour later)', () => {
+    process.env.TZ = 'Europe/Berlin';
+    const t0 = Date.UTC(2026, 11, 21, 19); // 20:00 Berlin, budget used up
+    const used = deepFreeze({ ...fresh(t0), dailyUsedMs: 60 * M });
+    const reset1 = used.dayResetsAt;
+    expect(reset1).toBe(Date.UTC(2026, 11, 21, 23)); // Berlin midnight
+    process.env.TZ = 'Europe/London'; // 23:59 Berlin is 22:59 London
+    const r = evaluate(used, cfg, 'production', reset1 + S);
+    expect(r.status.phase).toBe('ok');
+    const reset2 = r.state.dayResetsAt;
+    expect(reset2).toBe(reset1 + MIN_DAY_MS); // not London midnight one hour later
+    process.env.TZ = 'Europe/Berlin';
+    const again = deepFreeze({ ...r.state, dailyUsedMs: 60 * M });
+    expect(evaluate(again, cfg, 'production', reset1 + 2 * 60 * M).status.phase).toBe('blocked');
+    expect(evaluate(again, cfg, 'production', reset2 - S).status.phase).toBe('blocked');
+    expect(evaluate(again, cfg, 'production', reset2).status.phase).toBe('ok');
+  });
+
+  it('DST days (23 h and 25 h) still reset at local midnight', () => {
+    process.env.TZ = 'Europe/Berlin';
+    for (const [day, hours] of [
+      [Date.UTC(2027, 2, 27, 23), 23], // midnight before Sunday 28 March 2027: 23 h day
+      [Date.UTC(2027, 9, 30, 22), 25], // midnight before Sunday 31 October 2027: 25 h day
+    ] as const) {
+      const s = deepFreeze(fresh(day - 60 * M));
+      expect(s.dayResetsAt).toBe(day);
+      const n = evaluate(s, cfg, 'production', day + S).state;
+      expect(n.dayResetsAt - day).toBe(hours * 60 * M);
+    }
+    expect(MIN_DAY_MS).toBe(20 * 60 * M);
+  });
+
+  it('a computer off for days rolls over to the next local midnight', () => {
+    const s = deepFreeze({ ...fresh(), dailyUsedMs: 60 * M });
+    const later = s.dayResetsAt + 3 * 24 * 60 * M + 5 * 60 * M;
+    const n = evaluate(s, cfg, 'production', later).state;
+    expect(n.dailyUsedMs).toBe(0);
+    expect(n.dayResetsAt).toBe(new Date(2027, 0, 15).getTime());
   });
 });
 

@@ -9,12 +9,15 @@ import { createDevHandler, createTestHook, type DevDeps } from '@/lib/background
 import {
   blockOpenTabs,
   chromeEnforceApi,
+  createTabEvictor,
   guardNavigation,
   redirectRemainingTabs,
   SWEEP_DELAY_MS,
   type BlockPush,
 } from '@/lib/background/enforce';
+import { createAccessNotice, siteAccessGranted } from '@/lib/background/access';
 import { createPushQueue, notificationPermissionLevel, showWarningNotification } from '@/lib/background/notify';
+import { isBlockableUrl } from '@/lib/shared/urls';
 import { createRouter, type DevHandler, type MessageSender } from '@/lib/background/router';
 import { createStore, restrictStorageToTrustedContexts } from '@/lib/background/store';
 import { reviveOrphanedTabs, reviveOrphanedTabsOnce } from '@/lib/background/tabs';
@@ -45,6 +48,22 @@ export default defineBackground({
         return acked.length + redirected.length;
       }, 0);
 
+    const accessNotice = createAccessNotice();
+    const evictor = createTabEvictor(blockedUrl);
+    /**
+     * Any message from a top-level YouTube page while blocked means that page did not leave (a page script
+     * cancelled the navigation, or "Leave site?" was answered with Stay): move and mute it from here.
+     */
+    const evictIfBlocked = (sender: MessageSender) => {
+      const tabId = sender.tab?.id;
+      if (typeof tabId !== 'number' || sender.frameId !== 0 || !isBlockableUrl(sender.url)) return;
+      void isBlocked()
+        .then((blocked) => (blocked ? evictor.evict(tabId, sender.url) : false))
+        .then((moved) => {
+          if (moved) void tabGone(tabId);
+        })
+        .catch((error: unknown) => console.error('[abr] evict failed', error));
+    };
     const controller = createController({
       store,
       flavor: FLAVOR,
@@ -55,6 +74,10 @@ export default defineBackground({
       pushToPages: (push) => pushes.toPages(push),
       enforceBlock,
       showNotification: (toast) => showWarningNotification(toast),
+      siteAccess: () => siteAccessGranted(),
+      onAccessWithheld: () => accessNotice.withheld(),
+      onAccessRestored: () => accessNotice.restored(),
+      onUnblock: () => evictor.unblocked(),
     });
 
     // Dev commands and the `__abrTest` hook exist only in non-production builds. The condition is a
@@ -92,7 +115,10 @@ export default defineBackground({
 
     // Listeners are registered synchronously at top level so events wake the service worker.
     browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
-      void route(message, sender as MessageSender).then(sendResponse);
+      void route(message, sender as MessageSender).then((reply) => {
+        sendResponse(reply);
+        evictIfBlocked(sender as MessageSender);
+      });
       return true;
     });
     browser.alarms.onAlarm.addListener((alarm) => {
@@ -116,9 +142,13 @@ export default defineBackground({
       else evaluate('installed');
     });
     browser.runtime.onStartup.addListener(() => evaluate('startup'));
+    // Site access granted or withheld in Chrome's menu: fail closed (block rule) or lift it at once.
+    browser.permissions.onAdded.addListener(() => evaluate('permissions-added'));
+    browser.permissions.onRemoved.addListener(() => evaluate('permissions-removed'));
     // Fallback for navigations DNR does not catch (bfcache, YouTube's service worker, SPA navigations).
     browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
       if (!changeInfo.url) return;
+      if (changeInfo.url.startsWith(blockedUrl)) void evictor.left(tabId); // arrived: unmute if we muted it
       void guardNavigation(tabId, changeInfo.url, {
         isBlocked,
         blockedUrl,
@@ -127,6 +157,7 @@ export default defineBackground({
       }).catch((error: unknown) => console.error('[abr] navigation guard failed', error));
     });
     browser.tabs.onRemoved.addListener((tabId) => {
+      void evictor.left(tabId);
       void controller.tabGone(tabId).catch((error: unknown) => console.error('[abr] tab-removed failed', error));
     });
     // Settings written by this worker (saveSettings) or by hand/tests: re-apply and push the new config.

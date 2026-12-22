@@ -9,13 +9,11 @@
 // counting load events of a bounce) or read the usage.
 import { browser } from 'wxt/browser';
 import type { StatusSnapshot } from '@/types/state';
-import { blockedView, shouldBounce } from '@/lib/shared/blocked-view';
+import { blockedView, nextPollMs, shouldBounce } from '@/lib/shared/blocked-view';
 import { createStampGate, isBackgroundPush, sendRequest } from '@/lib/shared/messaging';
 import { returnUrlFromSearch } from '@/lib/shared/urls';
 
 const TICK_MS = 1_000;
-/** Regular re-check (pushes normally arrive first; this covers a missed push). */
-const POLL_MS = 5_000;
 
 const card = document.querySelector<HTMLElement>('[data-testid="blocked"]') as HTMLElement;
 const field = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`) as HTMLElement;
@@ -84,15 +82,18 @@ function accept(next: StatusSnapshot): void {
   render();
 }
 
-async function ask(): Promise<void> {
-  if (asking) return;
+/** Asks the background for the status; false when that failed. */
+async function ask(): Promise<boolean> {
+  if (asking) return true;
   asking = true;
   try {
     accept(await sendRequest({ type: 'getStatus' }));
+    return true;
   } catch (error) {
     const el = field('error');
     el.hidden = false;
     el.textContent = `Status unavailable (${error instanceof Error ? error.message : String(error)})`;
+    return false;
   } finally {
     asking = false;
   }
@@ -124,9 +125,13 @@ if (framed) {
     if (gate.accept(message.stamp)) accept(message.status);
   });
 
-  void ask();
+  // Re-check with a backoff (see `nextPollMs`); `render` asks at once when the countdown reaches zero.
+  const poll = async () => {
+    const ok = await ask();
+    setTimeout(() => void poll(), nextPollMs(ok && status ? blockedView(status, bgNow()) : null));
+  };
+  void poll();
   setInterval(render, TICK_MS);
-  setInterval(() => void ask(), POLL_MS);
 }
 
 // Non-production builds only (compiled out of production): `blocked.html#abr-reset` runs the dev reset,
