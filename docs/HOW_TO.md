@@ -29,12 +29,12 @@ Paths like `/Users/you/code/AntiBrainRot` are examples. Replace them with wherev
 
 ### Get the code
 
-The repo is private, so your GitHub account needs access to `4yushP4tel/AntiBrainRot`.
+Clone the repository from GitHub (replace `<owner>` with the account that hosts it; if the repo is private, your GitHub account needs access).
 
 ```bash
-gh repo clone 4yushP4tel/AntiBrainRot
+gh repo clone <owner>/AntiBrainRot
 # or
-git clone https://github.com/4yushP4tel/AntiBrainRot.git
+git clone https://github.com/<owner>/AntiBrainRot.git
 
 cd AntiBrainRot
 nvm use        # optional, picks Node 24 from .nvmrc
